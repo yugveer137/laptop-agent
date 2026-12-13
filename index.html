@@ -2792,46 +2792,63 @@
   // ---- Copying a saved account to the web link ----
   // The copy opened from a file and the copy at the web link each keep their
   // own login and chats. The file copy can hand its login, chats and weather
-  // place to the web copy: it opens the web link and passes them across.
+  // place to the web copy: it packs them onto the end of the web address
+  // (after the "#", which stays in this browser and is never sent to the
+  // website) and goes there. The web copy asks before taking them.
   var WEB_ORIGIN = 'https://yugveer137.github.io';
   var WEB_HOME = WEB_ORIGIN + '/laptop-agent/';
+  var MAX_PACKED = 1500000;
   var onWeb = location.origin === WEB_ORIGIN;
   var moveButton = document.getElementById('move-account');
   var moveNote = document.getElementById('move-note');
   moveButton.hidden = onWeb;
 
-  moveButton.addEventListener('click', function () {
-    var page = window.open(WEB_HOME + '#import');
-    moveNote.hidden = false;
-    if (!page) {
-      moveNote.textContent = 'The browser blocked the new window. Allow pop-ups for this page and try again.';
-      return;
+  // Turns the account into text that is safe in an address, squeezed
+  // smaller first where the browser can do that.
+  function packParcel(parcel) {
+    var bytes = new TextEncoder().encode(JSON.stringify(parcel));
+    function asText(buffer, tag) {
+      var view = new Uint8Array(buffer);
+      var binary = '';
+      for (var i = 0; i < view.length; i += 8192) {
+        binary += String.fromCharCode.apply(null, view.subarray(i, i + 8192));
+      }
+      return tag + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
+    if (typeof CompressionStream !== 'function') return Promise.resolve(asText(bytes, 'j.'));
+    return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+      .then(function (zipped) { return asText(zipped, 'z.'); })
+      .catch(function () { return asText(bytes, 'j.'); });
+  }
+
+  function unpackParcel(packed) {
+    var binary = atob(packed.slice(2).replace(/-/g, '+').replace(/_/g, '/'));
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var unzipped = packed.slice(0, 2) === 'z.'
+      ? new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+      : Promise.resolve(bytes.buffer);
+    return unzipped.then(function (buffer) {
+      if (buffer.byteLength > 8000000) throw new Error('too big');
+      return JSON.parse(new TextDecoder().decode(buffer));
+    });
+  }
+
+  function sendAccount() {
+    if (onWeb || !currentEmail) return;
+    moveNote.hidden = false;
     moveNote.textContent = 'Copying your chats to the web link…';
-    var parcel = { type: 'laptopAgent.import', email: currentEmail, chats: chats, place: savedPlace() };
-    var tries = 0;
-    // The web page takes a moment to load, so keep offering until it answers.
-    var timer = setInterval(function () {
-      tries++;
-      if (page.closed || tries > 120) {
-        clearInterval(timer);
-        window.removeEventListener('message', heard);
-        moveNote.textContent = "The web link didn't take the chats. Check the internet connection and try again.";
+    packParcel({ email: currentEmail, chats: chats, place: savedPlace() }).then(function (packed) {
+      if (packed.length > MAX_PACKED) {
+        moveNote.textContent = 'There are too many chats to copy in one go. Delete some old ones and try again.';
         return;
       }
-      try { page.postMessage(parcel, WEB_ORIGIN); } catch (e) {}
-    }, 500);
-    function heard(event) {
-      if (event.origin !== WEB_ORIGIN || event.source !== page || !event.data) return;
-      if (event.data.type !== 'laptopAgent.imported' && event.data.type !== 'laptopAgent.refused') return;
-      clearInterval(timer);
-      window.removeEventListener('message', heard);
-      moveNote.textContent = event.data.type === 'laptopAgent.imported'
-        ? 'Done! Your chats are now at the web link too.'
-        : 'Nothing was copied.';
-    }
-    window.addEventListener('message', heard);
-  });
+      location.href = WEB_HOME + '#import=' + packed;
+    }).catch(function () {
+      moveNote.textContent = "Something went wrong and the chats weren't copied. Please try again.";
+    });
+  }
+  moveButton.addEventListener('click', sendAccount);
 
   // Chats arriving from another copy are rebuilt piece by piece, so only
   // plain text, links and known games are kept.
@@ -2865,76 +2882,80 @@
     return { name: name, messages: messages };
   }
 
-  // The web copy takes an account only when it was opened by the copy that
-  // is sending it, with "#import" on the address, and only after a yes
-  // on its own screen.
+  function backToStart() {
+    var already = recall();
+    if (already) {
+      currentEmail = already;
+      finishLogin(already);
+    } else {
+      show('home');
+    }
+  }
+
+  // Adds the chats to this browser and signs in. A chat that is already
+  // here is not added a second time, and nothing already here is removed.
+  function acceptAccount(email, incoming, place) {
+    currentEmail = email;
+    remember(email);
+    var mine = loadChats();
+    var seen = {};
+    var nextId = 1;
+    mine.forEach(function (chat) {
+      var same = cleanChat(chat);
+      if (same) seen[JSON.stringify([same.name, same.messages])] = true;
+      if (chat.id >= nextId) nextId = chat.id + 1;
+    });
+    incoming.forEach(function (chat) {
+      var key = JSON.stringify([chat.name, chat.messages]);
+      if (seen[key]) return;
+      seen[key] = true;
+      mine.push({ id: nextId++, name: chat.name, messages: chat.messages });
+    });
+    chats = mine;
+    saveChats();
+    if (!savedPlace() && place && typeof place.label === 'string' &&
+        typeof place.latitude === 'number' && typeof place.longitude === 'number') {
+      savePlace({ name: String(place.name || '').slice(0, 80), label: place.label.slice(0, 120),
+                  latitude: place.latitude, longitude: place.longitude });
+    }
+    finishLogin(email);
+  }
+
+  // The web copy only takes an account after a yes on its own screen, so a
+  // link from someone else can't quietly add chats.
   function importIfAsked() {
-    var sender = window.opener;
-    if (!onWeb || location.hash !== '#import' || !sender) return;
-    function take(event) {
-      var parcel = event.data;
-      if (event.source !== sender || !parcel || parcel.type !== 'laptopAgent.import') return;
-      window.removeEventListener('message', take);
-      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-      function answer(type) {
-        try { sender.postMessage({ type: type }, '*'); } catch (e) {}
-      }
-      var email = typeof parcel.email === 'string' ? parcel.email.trim().toLowerCase() : '';
+    if (!onWeb || location.hash.indexOf('#import=') !== 0) return;
+    var packed = location.hash.slice('#import='.length);
+    // Take the chats off the address straight away, so they don't stay there.
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (location.hash) { try { location.hash = ''; } catch (e) {} }
+    if (packed.length > MAX_PACKED * 2) return;
+    Promise.resolve().then(function () { return unpackParcel(packed); }).then(function (parcel) {
+      var email = parcel && typeof parcel.email === 'string' ? parcel.email.trim().toLowerCase() : '';
+      if (!GMAIL.test(email) || email.length > 80) return;
       var incoming = (Array.isArray(parcel.chats) ? parcel.chats.slice(0, 200) : []).map(cleanChat).filter(Boolean);
-      function backToStart() {
-        var already = recall();
-        if (already) { currentEmail = already; finishLogin(already); } else { show('home'); }
-      }
-      if (!GMAIL.test(email) || email.length > 80) {
-        answer('laptopAgent.refused');
-        return;
-      }
       document.getElementById('import-what').textContent =
         incoming.length + (incoming.length === 1 ? ' chat' : ' chats') + ' for ' + email +
         ' will be added to this browser. Chats already here are kept.';
-      document.getElementById('import-no').onclick = function () {
-        answer('laptopAgent.refused');
-        backToStart();
-      };
-      document.getElementById('import-yes').onclick = function () { accept(email, incoming, parcel.place, answer); };
+      document.getElementById('import-no').onclick = backToStart;
+      document.getElementById('import-yes').onclick = function () { acceptAccount(email, incoming, parcel.place); };
       show('import');
-    }
-    function accept(email, incoming, place, answer) {
-      currentEmail = email;
-      remember(email);
-      var mine = loadChats();
-      var seen = {};
-      var nextId = 1;
-      mine.forEach(function (chat) {
-        var same = cleanChat(chat);
-        if (same) seen[JSON.stringify([same.name, same.messages])] = true;
-        if (chat.id >= nextId) nextId = chat.id + 1;
-      });
-      // A chat that is already here is not added a second time.
-      incoming.forEach(function (chat) {
-        var key = JSON.stringify([chat.name, chat.messages]);
-        if (seen[key]) return;
-        seen[key] = true;
-        mine.push({ id: nextId++, name: chat.name, messages: chat.messages });
-      });
-      chats = mine;
-      saveChats();
-      if (!savedPlace() && place && typeof place.label === 'string' &&
-          typeof place.latitude === 'number' && typeof place.longitude === 'number') {
-        savePlace({ name: String(place.name || '').slice(0, 80), label: place.label.slice(0, 120),
-                    latitude: place.latitude, longitude: place.longitude });
-      }
-      finishLogin(email);
-      answer('laptopAgent.imported');
-    }
-    window.addEventListener('message', take);
+    }).catch(function () { /* not a parcel this page understands */ });
   }
+  window.addEventListener('hashchange', importIfAsked);
   importIfAsked();
 
   var saved = recall();
   if (saved) {
     currentEmail = saved;
     finishLogin(saved);
+  }
+
+  // Opening the file copy with "#send" on the end of the address starts the
+  // copy to the web link straight away.
+  if (location.hash === '#send') {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    sendAccount();
   }
 })();
 </script>
