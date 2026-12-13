@@ -163,6 +163,12 @@
     padding: 6px 10px;
   }
   .link:hover { color: var(--text); }
+  .move-note {
+    margin: 6px 0 0;
+    font-size: 14px;
+    color: var(--muted);
+    text-align: center;
+  }
 
   button:focus-visible {
     outline: 2px solid var(--accent);
@@ -493,12 +499,21 @@
   </section>
 
   <!-- 4. Chats (after login) -->
+  <section class="screen" id="screen-import" hidden>
+    <h1 tabindex="-1">Copy your chats here?</h1>
+    <p class="lede" id="import-what"></p>
+    <button class="primary" id="import-yes" type="button">Copy them</button>
+    <button class="link" id="import-no" type="button">No thanks</button>
+  </section>
+
   <section class="screen" id="screen-chats" hidden>
     <h1 tabindex="-1">Your chats</h1>
     <p class="lede">Signed in as <span class="who" id="done-email"></span></p>
     <button class="primary" id="make-chat" type="button">Make a chat</button>
     <p class="empty" id="chat-empty">No chats yet.</p>
     <ul class="chat-list" id="chat-list"></ul>
+    <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
+    <p class="move-note" id="move-note" role="status" hidden></p>
     <button class="link" id="logout" type="button">Log out</button>
   </section>
 
@@ -527,7 +542,8 @@
     email: document.getElementById('screen-email'),
     code: document.getElementById('screen-code'),
     chats: document.getElementById('screen-chats'),
-    chat: document.getElementById('screen-chat')
+    chat: document.getElementById('screen-chat'),
+    'import': document.getElementById('screen-import')
   };
   var chatList = document.getElementById('chat-list');
   var chatEmpty = document.getElementById('chat-empty');
@@ -2772,6 +2788,148 @@
   }
   window.addEventListener('hashchange', logOutIfAsked);
   logOutIfAsked();
+
+  // ---- Copying a saved account to the web link ----
+  // The copy opened from a file and the copy at the web link each keep their
+  // own login and chats. The file copy can hand its login, chats and weather
+  // place to the web copy: it opens the web link and passes them across.
+  var WEB_ORIGIN = 'https://yugveer137.github.io';
+  var WEB_HOME = WEB_ORIGIN + '/laptop-agent/';
+  var onWeb = location.origin === WEB_ORIGIN;
+  var moveButton = document.getElementById('move-account');
+  var moveNote = document.getElementById('move-note');
+  moveButton.hidden = onWeb;
+
+  moveButton.addEventListener('click', function () {
+    var page = window.open(WEB_HOME + '#import');
+    moveNote.hidden = false;
+    if (!page) {
+      moveNote.textContent = 'The browser blocked the new window. Allow pop-ups for this page and try again.';
+      return;
+    }
+    moveNote.textContent = 'Copying your chats to the web link…';
+    var parcel = { type: 'laptopAgent.import', email: currentEmail, chats: chats, place: savedPlace() };
+    var tries = 0;
+    // The web page takes a moment to load, so keep offering until it answers.
+    var timer = setInterval(function () {
+      tries++;
+      if (page.closed || tries > 120) {
+        clearInterval(timer);
+        window.removeEventListener('message', heard);
+        moveNote.textContent = "The web link didn't take the chats. Check the internet connection and try again.";
+        return;
+      }
+      try { page.postMessage(parcel, WEB_ORIGIN); } catch (e) {}
+    }, 500);
+    function heard(event) {
+      if (event.origin !== WEB_ORIGIN || event.source !== page || !event.data) return;
+      if (event.data.type !== 'laptopAgent.imported' && event.data.type !== 'laptopAgent.refused') return;
+      clearInterval(timer);
+      window.removeEventListener('message', heard);
+      moveNote.textContent = event.data.type === 'laptopAgent.imported'
+        ? 'Done! Your chats are now at the web link too.'
+        : 'Nothing was copied.';
+    }
+    window.addEventListener('message', heard);
+  });
+
+  // Chats arriving from another copy are rebuilt piece by piece, so only
+  // plain text, links and known games are kept.
+  function cleanChat(chat) {
+    function text(value, limit) { return typeof value === 'string' ? value.slice(0, limit) : ''; }
+    if (!chat || typeof chat.name !== 'string' || !Array.isArray(chat.messages)) return null;
+    var name = chat.name.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
+    if (!name) return null;
+    var messages = [];
+    chat.messages.slice(-MAX_MESSAGES).forEach(function (message) {
+      if (!message || typeof message !== 'object') return;
+      var copy = { role: message.role === 'user' ? 'user' : 'agent', text: text(message.text, 2000) };
+      if (message.detail) copy.detail = text(message.detail, 2000);
+      if (Array.isArray(message.lines)) {
+        copy.lines = message.lines.slice(0, 10).map(function (line) { return text(line, 500); });
+      }
+      if (Array.isArray(message.items)) {
+        copy.items = message.items.slice(0, 12).filter(function (item) {
+          return item && typeof item === 'object' && safeUrl(item.url);
+        }).map(function (item) {
+          return { title: text(item.title, 300), url: safeUrl(item.url), snippet: text(item.snippet, 500) };
+        });
+      }
+      if (typeof message.game === 'string' && GAME_BUILDERS[message.game]) {
+        copy.game = message.game;
+        var skin = cleanSkin(message.skin);
+        if (skin) copy.skin = skin;
+      }
+      messages.push(copy);
+    });
+    return { name: name, messages: messages };
+  }
+
+  // The web copy takes an account only when it was opened by the copy that
+  // is sending it, with "#import" on the address, and only after a yes
+  // on its own screen.
+  function importIfAsked() {
+    var sender = window.opener;
+    if (!onWeb || location.hash !== '#import' || !sender) return;
+    function take(event) {
+      var parcel = event.data;
+      if (event.source !== sender || !parcel || parcel.type !== 'laptopAgent.import') return;
+      window.removeEventListener('message', take);
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      function answer(type) {
+        try { sender.postMessage({ type: type }, '*'); } catch (e) {}
+      }
+      var email = typeof parcel.email === 'string' ? parcel.email.trim().toLowerCase() : '';
+      var incoming = (Array.isArray(parcel.chats) ? parcel.chats.slice(0, 200) : []).map(cleanChat).filter(Boolean);
+      function backToStart() {
+        var already = recall();
+        if (already) { currentEmail = already; finishLogin(already); } else { show('home'); }
+      }
+      if (!GMAIL.test(email) || email.length > 80) {
+        answer('laptopAgent.refused');
+        return;
+      }
+      document.getElementById('import-what').textContent =
+        incoming.length + (incoming.length === 1 ? ' chat' : ' chats') + ' for ' + email +
+        ' will be added to this browser. Chats already here are kept.';
+      document.getElementById('import-no').onclick = function () {
+        answer('laptopAgent.refused');
+        backToStart();
+      };
+      document.getElementById('import-yes').onclick = function () { accept(email, incoming, parcel.place, answer); };
+      show('import');
+    }
+    function accept(email, incoming, place, answer) {
+      currentEmail = email;
+      remember(email);
+      var mine = loadChats();
+      var seen = {};
+      var nextId = 1;
+      mine.forEach(function (chat) {
+        var same = cleanChat(chat);
+        if (same) seen[JSON.stringify([same.name, same.messages])] = true;
+        if (chat.id >= nextId) nextId = chat.id + 1;
+      });
+      // A chat that is already here is not added a second time.
+      incoming.forEach(function (chat) {
+        var key = JSON.stringify([chat.name, chat.messages]);
+        if (seen[key]) return;
+        seen[key] = true;
+        mine.push({ id: nextId++, name: chat.name, messages: chat.messages });
+      });
+      chats = mine;
+      saveChats();
+      if (!savedPlace() && place && typeof place.label === 'string' &&
+          typeof place.latitude === 'number' && typeof place.longitude === 'number') {
+        savePlace({ name: String(place.name || '').slice(0, 80), label: place.label.slice(0, 120),
+                    latitude: place.latitude, longitude: place.longitude });
+      }
+      finishLogin(email);
+      answer('laptopAgent.imported');
+    }
+    window.addEventListener('message', take);
+  }
+  importIfAsked();
 
   var saved = recall();
   if (saved) {
