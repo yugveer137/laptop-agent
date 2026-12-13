@@ -1,0 +1,2784 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laptop Agent</title>
+<style>
+  :root {
+    --bg: #f4f2ee;
+    --card: #ffffff;
+    --text: #1d1c1a;
+    --muted: #6b6862;
+    --line: #dedad2;
+    --accent: #1f6f5c;
+    --accent-text: #ffffff;
+    --accent-hover: #185a4a;
+    --error: #b3261e;
+    --note-bg: #eef5f2;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 12px 32px rgba(0, 0, 0, .07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614;
+      --card: #1f211e;
+      --text: #f0eee9;
+      --muted: #a09d96;
+      --line: #363834;
+      --accent: #4fb89d;
+      --accent-text: #0d1f1a;
+      --accent-hover: #68c9af;
+      --error: #ff8a80;
+      --note-bg: #1a2a25;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
+    }
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: grid;
+    place-items: center;
+    padding: 24px 16px;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    padding: 36px 28px 28px;
+  }
+
+  .screen[hidden] { display: none; }
+
+  .center { text-align: center; }
+
+  .mark {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 20px;
+    border-radius: 16px;
+    background: var(--accent);
+    color: var(--accent-text);
+    display: grid;
+    place-items: center;
+  }
+  .mark svg { width: 34px; height: 34px; }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h1:focus { outline: none; }
+
+  .lede {
+    margin: 0 0 26px;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+
+  label {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  input {
+    width: 100%;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: transparent;
+  }
+  input[aria-invalid="true"] { border-color: var(--error); }
+
+  #code {
+    font-size: 24px;
+    letter-spacing: 0.4em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    padding-left: calc(14px + 0.4em);
+  }
+
+  .error {
+    min-height: 22px;
+    margin: 6px 0 10px;
+    font-size: 14px;
+    color: var(--error);
+  }
+
+  button {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 10px;
+  }
+
+  .primary {
+    width: 100%;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 600;
+    padding: 13px 16px;
+  }
+  .primary:hover { background: var(--accent-hover); }
+
+  .secondary {
+    width: 100%;
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--line);
+    font-weight: 600;
+    padding: 12px 16px;
+  }
+  .secondary:hover { border-color: var(--muted); }
+
+  .link {
+    display: block;
+    margin: 14px auto 0;
+    background: none;
+    border: 0;
+    color: var(--muted);
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .link:hover { color: var(--text); }
+
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .note {
+    background: var(--note-bg);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin: 0 0 22px;
+    font-size: 14px;
+    color: var(--text);
+  }
+
+  .who {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  input:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+  }
+
+  .empty {
+    margin: 18px 0 0;
+    text-align: center;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .empty[hidden] { display: none; }
+
+  .chat-list {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .chat-list:empty { display: none; }
+
+  .chat-item {
+    width: 100%;
+    text-align: left;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    font-weight: 600;
+    padding: 12px 14px;
+  }
+  .chat-item:hover { border-color: var(--muted); }
+
+  .chat-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .chat-row .chat-item {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .chat-delete {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    font-size: 14px;
+    padding: 10px 12px;
+  }
+  .chat-delete:hover {
+    color: var(--error);
+    border-color: var(--error);
+  }
+  .chat-rename {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .chat-rename input {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .chat-save {
+    background: var(--accent);
+    color: var(--card);
+    border: 0;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 14px;
+  }
+  .chat-plain:hover {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+  .chat-confirm {
+    flex: 1;
+    min-width: 0;
+    align-self: center;
+    font-size: 14px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .chat-danger {
+    background: var(--error);
+    color: var(--card);
+    border: 0;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 14px;
+  }
+
+  #chat-title { margin-bottom: 14px; }
+
+  .card.wide { max-width: 640px; }
+
+  .primary:disabled {
+    opacity: .6;
+    cursor: default;
+  }
+
+  .messages {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 58vh;
+    overflow-y: auto;
+    margin: 0 0 14px;
+    padding: 2px;
+  }
+  .messages:empty { display: none; }
+
+  .msg {
+    max-width: 88%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+  }
+  .msg p { margin: 0; }
+  .msg p + p { margin-top: 8px; }
+  .msg.pending { color: var(--muted); }
+  @media (prefers-reduced-motion: no-preference) {
+    .msg.pending { animation: pulse 1.2s ease-in-out infinite; }
+  }
+  @keyframes pulse {
+    50% { opacity: .45; }
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  .msg.agent {
+    align-self: flex-start;
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+
+  .result { margin-top: 12px; }
+  .result a {
+    color: var(--accent);
+    font-weight: 600;
+    text-underline-offset: 2px;
+  }
+  .result .host {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .result .snippet {
+    display: block;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .game {
+    margin-top: 12px;
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .game:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .game canvas {
+    display: block;
+    width: 100%;
+    max-width: 220px;
+    margin: 0 auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    touch-action: none;
+  }
+  .game .game-status {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .game-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+    margin-top: 10px;
+  }
+  .game-btn {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    font-size: 14px;
+    font-weight: 600;
+    padding: 8px 12px;
+    min-width: 40px;
+  }
+  .game-btn:hover:not(:disabled) { border-color: var(--muted); }
+  .game-btn:disabled { cursor: default; }
+  .game-btn.go {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: transparent;
+  }
+  .game-grid {
+    display: grid;
+    gap: 6px;
+    max-width: 220px;
+    margin: 0 auto;
+  }
+  .game-grid .game-btn {
+    aspect-ratio: 1;
+    font-size: 22px;
+    padding: 0;
+    min-width: 0;
+  }
+  .game-field {
+    position: relative;
+    height: 170px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .game-dot {
+    position: absolute;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 0;
+    padding: 0;
+    background: var(--error);
+  }
+  .game-guess {
+    display: flex;
+    gap: 8px;
+  }
+  .game-guess input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .composer {
+    display: flex;
+    gap: 8px;
+  }
+  .composer input {
+    flex: 1;
+    min-width: 0;
+  }
+  .composer .primary {
+    width: auto;
+    padding: 12px 18px;
+  }
+
+  .link.back {
+    display: inline-block;
+    margin: -12px 0 10px -10px;
+  }
+</style>
+</head>
+<body>
+<main class="card">
+
+  <!-- 1. Main menu -->
+  <section class="screen center" id="screen-home">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="5" width="16" height="11" rx="2"></rect>
+        <path d="M2 19h20"></path>
+        <path d="M9.5 10.5h.01M14.5 10.5h.01"></path>
+      </svg>
+    </div>
+    <h1 tabindex="-1">Laptop Agent</h1>
+    <p class="lede">Your own assistant, right on your laptop.</p>
+    <button class="primary" id="go-login" type="button">Log in</button>
+  </section>
+
+  <!-- 2. Gmail address -->
+  <section class="screen" id="screen-email" hidden>
+    <h1 tabindex="-1">Log in</h1>
+    <p class="lede">Enter your Gmail address to get started.</p>
+    <form id="email-form" novalidate>
+      <label for="email">Gmail address</label>
+      <input id="email" name="email" type="email" inputmode="email" autocomplete="email"
+             autocapitalize="none" spellcheck="false" placeholder="name@gmail.com"
+             aria-describedby="email-error">
+      <p class="error" id="email-error" role="alert"></p>
+      <button class="primary" type="submit">Continue</button>
+    </form>
+    <button class="link" type="button" data-back="home">Back</button>
+  </section>
+
+  <!-- 3. Code -->
+  <section class="screen" id="screen-code" hidden>
+    <h1 tabindex="-1">Enter your code</h1>
+    <p class="lede">Type the 6-digit code for <span class="who" id="code-email"></span>.</p>
+    <form id="code-form" novalidate>
+      <label for="code">Code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+             maxlength="6" placeholder="000000" aria-describedby="code-error">
+      <p class="error" id="code-error" role="alert"></p>
+      <button class="primary" type="submit">Log in</button>
+    </form>
+    <button class="link" type="button" data-back="email">Use a different address</button>
+  </section>
+
+  <!-- 4. Chats (after login) -->
+  <section class="screen" id="screen-chats" hidden>
+    <h1 tabindex="-1">Your chats</h1>
+    <p class="lede">Signed in as <span class="who" id="done-email"></span></p>
+    <button class="primary" id="make-chat" type="button">Make a chat</button>
+    <p class="empty" id="chat-empty">No chats yet.</p>
+    <ul class="chat-list" id="chat-list"></ul>
+    <button class="link" id="logout" type="button">Log out</button>
+  </section>
+
+  <!-- 5. A chat. For now it can only search the web: there is no AI model behind it yet. -->
+  <section class="screen" id="screen-chat" hidden>
+    <button class="link back" type="button" data-back="chats">&larr; All chats</button>
+    <h1 tabindex="-1" id="chat-title">Chat</h1>
+    <p class="note">This chat can search the web, get today's news and the weather, search Amazon, Costco and Walmart, and build small games. Just ask, like "make a cat game".</p>
+    <div class="messages" id="messages" role="log" aria-live="polite"></div>
+    <form class="composer" id="chat-form">
+      <input id="chat-input" type="text" placeholder="Ask something" aria-label="Message"
+             autocomplete="off" maxlength="300">
+      <button class="primary" id="chat-send" type="submit">Send</button>
+    </form>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  var STORAGE_KEY = 'laptopAgent.email';
+  var GMAIL = /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i;
+
+  var screens = {
+    home: document.getElementById('screen-home'),
+    email: document.getElementById('screen-email'),
+    code: document.getElementById('screen-code'),
+    chats: document.getElementById('screen-chats'),
+    chat: document.getElementById('screen-chat')
+  };
+  var chatList = document.getElementById('chat-list');
+  var chatEmpty = document.getElementById('chat-empty');
+  var messagesBox = document.getElementById('messages');
+  var chatInput = document.getElementById('chat-input');
+  var chatSend = document.getElementById('chat-send');
+  var chats = [];
+  var activeChat = null;
+  var confirmingId = null;
+  var renamingId = null;
+  var searching = false;
+  var askedPlaceIn = null;
+  var askedGameIn = null;
+  var emailInput = document.getElementById('email');
+  var emailError = document.getElementById('email-error');
+  var codeInput = document.getElementById('code');
+  var codeError = document.getElementById('code-error');
+  var currentEmail = '';
+
+  function show(name) {
+    Object.keys(screens).forEach(function (key) {
+      screens[key].hidden = key !== name;
+    });
+    document.querySelector('.card').classList.toggle('wide', name === 'chat');
+    var target = screens[name].querySelector('input:not([disabled])') || screens[name].querySelector('h1');
+    if (target) target.focus();
+  }
+
+  function setError(input, box, message) {
+    box.textContent = message;
+    if (message) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+
+  function remember(email) {
+    try { localStorage.setItem(STORAGE_KEY, email); } catch (e) {}
+  }
+  function forget() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  }
+  function recall() {
+    try { return localStorage.getItem(STORAGE_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  // Each address keeps its own list of chats. A chat is only a name for now:
+  // the real chat isn't built yet.
+  function chatsKey() {
+    return 'laptopAgent.chats.' + currentEmail;
+  }
+  function loadChats() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(chatsKey()) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch (e) { return []; }
+  }
+  function saveChats() {
+    try { localStorage.setItem(chatsKey(), JSON.stringify(chats)); } catch (e) {}
+  }
+
+  function openChat(chat) {
+    activeChat = chat;
+    if (confirmingId !== null || renamingId !== null) {
+      confirmingId = null;
+      renamingId = null;
+      renderChats();
+    }
+    document.getElementById('chat-title').textContent = chat.name;
+    messagesBox.textContent = '';
+    (chat.messages || []).forEach(renderMessage);
+    chatInput.value = '';
+    show('chat');
+    messagesBox.scrollTop = messagesBox.scrollHeight;
+  }
+
+  // ---- Chat: web search only (no AI model yet) ----
+
+  var MAX_MESSAGES = 60;
+  var MAX_NAME = 40;
+  var SITE = /^(https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(\/\S*)?$/i;
+
+  // Only https links are ever shown, and everything from the web is added
+  // as plain text, never as HTML.
+  function safeUrl(url) {
+    return typeof url === 'string' && /^https:\/\//i.test(url) ? url : '';
+  }
+  function plainText(html) {
+    return new DOMParser().parseFromString(String(html || ''), 'text/html').body.textContent || '';
+  }
+  function hostOf(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+  }
+  function shorten(text, limit) {
+    if (text.length <= limit) return text;
+    var cut = text.slice(0, limit);
+    return cut.slice(0, Math.max(cut.lastIndexOf(' '), limit - 40)) + '…';
+  }
+
+  function renderMessage(message) {
+    var bubble = document.createElement('div');
+    bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'agent');
+    if (message.text) {
+      var paragraph = document.createElement('p');
+      paragraph.textContent = message.text;
+      bubble.appendChild(paragraph);
+    }
+    if (message.detail) {
+      var detail = document.createElement('p');
+      detail.textContent = message.detail;
+      bubble.appendChild(detail);
+    }
+    (message.lines || []).forEach(function (text) {
+      var line = document.createElement('p');
+      line.textContent = text;
+      bubble.appendChild(line);
+    });
+    if (message.game && GAME_BUILDERS[message.game]) {
+      var game = document.createElement('div');
+      game.className = 'game';
+      GAME_BUILDERS[message.game](game, cleanSkin(message.skin));
+      bubble.appendChild(game);
+    }
+    (message.items || []).forEach(function (item) {
+      var url = safeUrl(item.url);
+      if (!url) return;
+      var block = document.createElement('div');
+      block.className = 'result';
+      var link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = item.title || url;
+      block.appendChild(link);
+      var host = document.createElement('span');
+      host.className = 'host';
+      host.textContent = hostOf(url);
+      block.appendChild(host);
+      if (item.snippet) {
+        var snippet = document.createElement('span');
+        snippet.className = 'snippet';
+        snippet.textContent = item.snippet;
+        block.appendChild(snippet);
+      }
+      bubble.appendChild(block);
+    });
+    messagesBox.appendChild(bubble);
+    messagesBox.scrollTop = messagesBox.scrollHeight;
+    return bubble;
+  }
+
+  function wait(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  // Friendly replies to greetings and the like, which need no search.
+  // Returns '' when the message should be searched instead.
+  function smallTalk(message) {
+    var said = message.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim();
+    function titleCase(words) {
+      return words.replace(/(^|\s)[a-z]/g, function (letter) { return letter.toUpperCase(); });
+    }
+    // Greetings, holiday wishes and short reactions are said back, not searched.
+    var greeting = said.match(/^(hi|hello|hey|yo|hiya|howdy|sup|good (?:morning|afternoon|evening|day))( there| agent| laptop agent| bro| buddy| everyone)?$/);
+    if (greeting) {
+      return greeting[1].charAt(0).toUpperCase() + greeting[1].slice(1) + '! What do you want to look up?';
+    }
+    var wish = said.match(/^((?:happy|merry) (?:thanksgiving|christmas|xmas|new year|new years|new year's|easter|halloween|diwali|eid|hanukkah|holi|holidays|birthday|valentine's day|valentines day|weekend|friday)(?: day| eve)?)( to you| everyone| agent)?$/);
+    if (wish) {
+      return titleCase(wish[1]) + ' to you too!';
+    }
+    var reaction = said.match(/^(cool|nice|awesome|great|wow|ok|okay|lol|haha|good|amazing|sweet|neat|alright|sure|fine|yay)$/);
+    if (reaction) {
+      return titleCase(reaction[1]) + '! Want me to look up anything else?';
+    }
+    if (/^(yes|yeah|yep|yup)$/.test(said)) {
+      return 'Great! What should I look up?';
+    }
+    if (/^(no|nope|nah)$/.test(said)) {
+      return 'Okay! Just tell me when you want to search for something.';
+    }
+    if (/^(thanks|thank you|thx|ty|cheers)( so much| a lot)?$/.test(said)) {
+      return "You're welcome! Want me to look up anything else?";
+    }
+    if (/^(how are you|how are you doing|how's it going|hows it going|what's up|whats up)$/.test(said)) {
+      return "I'm doing well, thanks! What should I look up for you?";
+    }
+    if (/^(who are you|what are you|what can you do|what do you do|help)$/.test(said)) {
+      return "I'm Laptop Agent. " + CAN_DO + ' Just ask!';
+    }
+    if (/^(bye|goodbye|see you|see ya|good night)$/.test(said)) {
+      return 'Bye! Come back any time.';
+    }
+    // The date and time come from the laptop's own clock.
+    if (/^(what's|whats|what is|tell me|do you know|what) (the |today's |todays )?(date|day|today)( is it| today| is today| is it today| of today| it is| is)?$/.test(said)) {
+      return 'Today is ' + todayText() + '.';
+    }
+    if (/^(what's|whats|what is|tell me|do you know|what) (the )?time( is it| now| is it now| right now)?$/.test(said)) {
+      return "It's " + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
+    }
+    return '';
+  }
+
+  // Filler at the start of a message that isn't part of what to search for,
+  // so "who is Veer" searches for just "Veer".
+  // Words that start a request. A greeting or filler word in front of one of
+  // these is dropped ("hey can you…"), but is kept otherwise ("Hey Jude").
+  // ---- Just chatting ----
+  // When a message is talk rather than something to look up, the reply is
+  // said back without searching. There is no AI here, so the replies are
+  // simple, and it says so when it can't follow.
+  var CAN_DO = 'I can search the web, get the news and the weather, search Amazon, Costco and Walmart, and build small games.';
+  var JOKES = [
+    'Why did the laptop go to the doctor? It had a virus!',
+    'Why was the math book sad? It had too many problems.',
+    'What do you call a sleeping dinosaur? A dino-snore!',
+    "Why can't a bicycle stand up by itself? It's two tired.",
+    "What did one wall say to the other wall? I'll meet you at the corner.",
+    'What do you call a fish with no eyes? A fsh!',
+    'Why did the computer get cold? It left its Windows open.',
+    'What kind of music do planets like? Neptunes!'
+  ];
+  var lastJoke = -1;
+  var FEELINGS = [
+    [/\b(bored|nothing to do)\b/, 'Bored? I can build you a small game. Say "make a car racing game".'],
+    [/\b(sad|upset|lonely|down|crying|unhappy|depressed|hurt)\b/, "I'm sorry you're feeling that way. Talking to someone you trust can really help. I'm here if you want a game or something to look up."],
+    [/\b(scared|nervous|worried|afraid|anxious)\b/, 'That sounds hard. Telling someone you trust about it can help.'],
+    [/\b(angry|mad|annoyed|frustrated)\b/, 'That sounds frustrating. I hope it gets better soon.'],
+    [/\b(tired|sleepy|exhausted)\b/, 'Sounds like you could use some rest.'],
+    [/\b(hungry|starving)\b/, "Sounds like it's time for a snack!"],
+    [/\b(sick|ill|unwell)\b/, 'I hope you feel better soon.'],
+    [/\b(happy|excited|great|good|fine|okay|ok|awesome|amazing|glad|better)\b/, "That's great to hear!"]
+  ];
+  var CHAT_BACK = [
+    'I hear you! I\'m a simple program, so I can\'t chat much yet. Ask me to look something up, or say "make a game".',
+    "Thanks for telling me! I can't really chat back yet, but I can look things up, get the news or the weather, or build a small game.",
+    "Got it! I'm still learning to chat. Want me to look something up or build a small game?"
+  ];
+  var chatTurn = 0;
+  var YOU = "(?:you're|youre|you are|u r|u are|ur)";
+
+  function justChatting(message) {
+    var said = message.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!said) return '';
+    var words = said.split(' ');
+    function capital(text) {
+      return text.replace(/(^|\s)[a-z]/g, function (letter) { return letter.toUpperCase(); });
+    }
+    function noAnswer() {
+      return "Good question! I'm a small program, so I don't have an answer of my own. " + CAN_DO;
+    }
+
+    if (/^((can|could|will|would) (you|u) )?(please )?(tell|say|give)( me| us)? (a|another|one more|some) (funny |good |new )?jokes?( please)?$|^(another|one more) joke$|^make me laugh$|^(a )?joke( please)?$/.test(said)) {
+      var pick;
+      do { pick = Math.floor(Math.random() * JOKES.length); } while (pick === lastJoke);
+      lastJoke = pick;
+      return JOKES[pick];
+    }
+
+    // About the person.
+    var named = said.match(/^(?:my name is|my name's|my names|call me|i am called|i'm called|im called) ([a-z][a-z' -]{0,24})$/);
+    if (named) return 'Nice to meet you, ' + capital(named[1]) + '!';
+    var age = said.match(/^(?:i'm|im|i am) (\d{1,3})(?: years old| yrs old)?$/);
+    if (age) return age[1] + ' is a great age!';
+    var feeling = said.match(/^(?:i'm|im|i am|i feel|i'm feeling|im feeling|i am feeling|feeling)(?: so| really| very| kinda| kind of| a bit| a little| super| pretty)* (.+)$/);
+    if (feeling) {
+      for (var f = 0; f < FEELINGS.length; f++) {
+        if (FEELINGS[f][0].test(feeling[1])) return FEELINGS[f][1];
+      }
+    }
+    var like = said.match(/^i (?:really |also |just |do )*(like|love|enjoy|hate|don't like|dont like|dislike) (.+)$/);
+    if (like) {
+      var liked = /^(like|love|enjoy)$/.test(like[1]);
+      if (/^(you|u)$/.test(like[2])) {
+        return liked ? 'Aw, thank you! I like chatting with you too.'
+                     : "I'm sorry to hear that. I'm a simple program, so I get things wrong. Try asking in a different way.";
+      }
+      var thing = shorten(like[2], 40);
+      return liked ? 'Nice, ' + thing + ' sounds fun! Say "search ' + thing + '" if you want me to look it up.'
+                   : 'Fair enough, ' + thing + " isn't for everyone.";
+    }
+    if (/^(love (you|u)|ily)$/.test(said)) return 'Aw, thank you! I like chatting with you too.';
+    if (/^(sorry|my bad|i'm sorry|im sorry|oops sorry)$/.test(said)) return 'No problem at all!';
+
+    // About the agent itself.
+    if (/^(what's|whats|what is) (your|ur) name$|^do (you|u) have a name$/.test(said)) return "I'm Laptop Agent.";
+    if (/^(who|what) (made|created|built|invented|programmed) (you|u)$|^who is (your|ur) (maker|creator)$/.test(said)) {
+      return "I was built to be this laptop's own helper.";
+    }
+    if (new RegExp('^(?:are|r) (?:you|u) (?:a |an |really |actually )*(?:real|robot|human|person|ai|bot|alive|computer|program|machine|chatgpt|claude|siri|alexa)\\b').test(said)) {
+      return "I'm a small program on this laptop. I'm not a real AI yet: I follow simple rules, so I can't understand everything.";
+    }
+    if (/^how do (you|u) work$/.test(said)) {
+      return 'I follow simple rules. I look for words I know in your message, like "weather" or "game", and do that. Anything else I look up on the web.';
+    }
+    if (/^how old (are|r) (you|u)$/.test(said)) return "I'm brand new. I was only just built!";
+    if (/^where (do|are|r) (you|u) (live|from)$/.test(said)) return 'I live right here on this laptop.';
+    if (/^what (are|r) (you|u) (doing|up to)$/.test(said)) return 'Just waiting here to help you!';
+    if (/^what do (you|u) mean$/.test(said)) return 'Sorry if that was confusing. Try asking me in a different way.';
+    if (/\b(be my friend|are (you|u) my friend|be friends)\b/.test(said)) return "Of course! I'm happy to be your laptop friend.";
+    var favorite = said.match(/^(?:what's|whats|what is) (?:your|ur) (?:favou?rite|fav) (.+)$/);
+    if (favorite) return "I'm a program, so I don't have a favorite " + shorten(favorite[1], 30) + ". What's yours?";
+    var agentLikes = said.match(/^do (?:you|u) (?:like|love|enjoy) (.+)$/);
+    if (agentLikes) {
+      return "I'm a program, so I can't really like things. But " + shorten(agentLikes[1], 40) + ' sounds interesting! Do you like it?';
+    }
+    if (new RegExp('^' + YOU + ' (?:so |really |very |pretty |the )*(?:cool|smart|awesome|great|good|nice|funny|amazing|best|helpful|clever|kind)$').test(said)) {
+      return "Thank you! That's kind of you.";
+    }
+    if (new RegExp('^' + YOU + ' (?:so |really |very |pretty )*(?:dumb|stupid|bad|annoying|useless|boring|wrong|slow|weird|mean|trash|terrible)$|^(?:you|u) (?:suck|stink)$').test(said)) {
+      return "Sorry about that. I'm a simple program, so I get things wrong. Try asking in a different way.";
+    }
+    if (/^(can|could|would|will) (you|u) (dance|sing|talk|chat|speak|hear me|feel|think|sleep|eat|dream|cry|laugh|smell|taste|walk|fly|swim|be my|keep a secret)\b/.test(said)) {
+      return "I'm a small program, so I can't do that yet. " + CAN_DO;
+    }
+
+    // Laughs, reactions and praise.
+    if (/^(lol+|lmao|lmfao|rofl|xd|ha(ha)+|he(he)+|hah)( .{0,14})?$/.test(said)) return 'Ha! Glad that was funny.';
+    if (/^(good job|well done|nice job|nice one|good work|great job|good one)$/.test(said)) return 'Thank you!';
+    if (/^(that|this|it) (was|is) (so |really |very |pretty )*(fun|cool|great|awesome|good|nice|funny|amazing)$|^(that's|thats|it's|its) (so |really |very |pretty )*(fun|cool|great|awesome|good|nice|funny|amazing)$/.test(said)) {
+      return "I'm glad! Want to try something else?";
+    }
+    if (/^(omg|whoa|woah|oh|ooh|oh no|oops|ugh|hm+|huh|bruh|dang|yikes|woohoo|oh wow|oh my god|oh my gosh|no way|really|seriously|i see|got it|gotcha|makes sense|true|same|exactly|right|of course|maybe|i guess|idk|i don't know|i dont know|never mind|nevermind|nvm|nothing|whatever|me too|same here)$/.test(said)) {
+      return "Okay! I'm here when you want to look something up or play a game.";
+    }
+
+    // Other questions put to the agent, like "do you sleep".
+    if (/^(do|did|are|r|were|have|has|does) (you|u)\b/.test(said) && !/^do (you|u) know\b/.test(said)) return noAnswer();
+    if (/^(what|why|how|where|when|who)('s|s| is| are| was| were)? (your|ur)\b/.test(said)) return noAnswer();
+    if (/^(what|why|how|where|when|who) (are|r|were) (you|u)\b/.test(said)) return noAnswer();
+    if (/^(what|why|how|where|when|who) (do|did) (you|u) (think|feel|like|love|want|eat|drink|dream|look like|live|sleep|do for fun|do all day|do)( about .+| of .+)?$/.test(said)) return noAnswer();
+
+    // Anything else said about yourself, the agent, or what just happened.
+    var aboutMe = /^(i|i'm|im|i've|ive|i'll|i'd)\b/.test(said) &&
+                  !/^(i (want|need|wanna|wish|wonder|would like|was wondering|am looking|have a question)|i'd like|i'm looking|im looking)\b/.test(said);
+    var aboutMine = /^(my|our|we|we're|me)\b/.test(said) && words.length >= 3 &&
+                    /\b(is|are|was|were|has|have|had|likes|loves|got|can|will|said|went|did|does|too)\b|'s\b/.test(said);
+    var aboutYou = new RegExp('^(?:you|u|your|' + YOU + ')\\b').test(said) && words.length >= 2;
+    var aboutThat = /^(that|this|it) (is|was|looks|sounds|seems|feels) |^(that's|thats|it's|its) /.test(said) && !/\?\s*$/.test(message.trim());
+    if (aboutMe || aboutMine || aboutYou || aboutThat) {
+      chatTurn = (chatTurn + 1) % CHAT_BACK.length;
+      return CHAT_BACK[chatTurn];
+    }
+    return '';
+  }
+
+  var REQUEST_AHEAD = "(?=(?:can|could|would|will|may|please|pls|plz|search|searching|google|look|find|" +
+    "research|tell|show|give|get|explain|define|describe|what|what's|whats|who|who's|whos|where|when|" +
+    "why|how|do|i|i'd|i'm|let|let's|lets|help|ok|okay|so|and|also|now|then|just|well)\\s)";
+  var LEAD_INS = [
+    new RegExp('^(?:hey|hi|hello|yo|um+|uh+|ok|okay|so|and|also|now|then|just|well|agent|laptop agent)' +
+               '(?:[,!]+\\s*|\\s+' + REQUEST_AHEAD + ')', 'i'),
+    /^(please|pls|plz)[,\s]+/i,
+    /^(can|could|would|will|may) (you|u|i|we)( please| pls| plz| just| also| quickly| maybe)*\s+/i,
+    /^(i want|i need|i would like|i'd like|i wanna|i wish)( you| u)?( to)?\s+/i,
+    /^(let's|lets|let me|help me|go and|go ahead and|try to|try and)\s+/i,
+    /^(do|make|run|start)( me)? a( quick| web| google)? search( up| for| about| abt| on| of)?\s+/i,
+    /^(search(ing)?|google|googling|look(ing)?( it)? up|look(ing)? for|look(ing)? into|research(ing)?|browse|check out|find out|find)( me)?( on| in)?( the web| the internet| the net| online| google| wikipedia)?( up| for| about| abt| on| of| regarding)?\s+/i,
+    /^(something|anything|stuff|things|some|more|a bit|a little|info|information|details|facts|results|websites|sites|pages|articles|everything|all)( info| information| details| facts| stuff| things)?( about| abt| on| for| regarding| of)\s+/i,
+    /^(show|get|give|bring|fetch) me\s+/i,
+    /^tell me( more| something| everything| all| a bit)?( about| abt)?\s+/i,
+    /^(explain|define|describe)( to me)?\s+/i,
+    /^(know|learn|read|hear|talk|chat)( more| something)? (about|abt)\s+/i,
+    /^(do you know|what do you know about|what about|how about|i wonder|i was wondering|wondering)( about| abt)?\s+/i,
+    /^(what|who|where)('s|s| is| are| was| were| r)\s+/i
+  ];
+  // Polite endings are always dropped; the others only once a request phrase
+  // has been removed, so a plain "The Office" or "chess online" stays whole.
+  var POLITE_TAIL = /[\s,]+(please|pls|plz|for me|right now|real quick|quickly|thanks|thank you|if you can)$/i;
+  var WEB_TAIL = /[\s,]+(on the web|on the internet|on the net|online|on google)$/i;
+  var LEFTOVER = /^(about|abt|for|on|up|regarding|of|me|a|an|the)\s+(?=\S)/i;
+
+  function extractTopic(message) {
+    var original = message.replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+    var topic = original.replace(/[?!.\s]+$/, '');
+    if (SITE.test(topic)) return topic;
+
+    var stripped = false;
+    var changed = true;
+    // Removes one piece of filler, unless that would leave nothing to search.
+    function drop(pattern, replacement, quiet) {
+      var next = topic.replace(pattern, replacement || '').trim();
+      if (next && next !== topic) {
+        topic = next;
+        changed = true;
+        if (!quiet) stripped = true;
+      }
+    }
+    // Keep going until nothing more comes off, so stacked phrases like
+    // "hey can you please search up something about …" are fully removed.
+    while (changed) {
+      changed = false;
+      drop(POLITE_TAIL, '', true);
+      LEAD_INS.forEach(function (pattern) { drop(pattern); });
+      // "what does X mean" and "who X is" keep only X.
+      drop(/^what does (.+?) mean$/i, '$1');
+      drop(/^(?:what|who|where) (.+?) (?:is|are|was|were)$/i, '$1');
+      drop(/^(?:the )?(?:meaning|definition) of\s+(?=\S)/i);
+      if (stripped) {
+        drop(WEB_TAIL);
+        drop(LEFTOVER);
+      }
+    }
+    return topic || original;
+  }
+
+  // ---- Shops: Amazon, Costco and Walmart ----
+  // The shops the chat can search. To add another, add a line here with its
+  // name, home page and the start of its search address.
+  var STORES = [
+    { name: 'Amazon', word: 'amazon(?:\\.com)?', notShop: '(?!\\s+(?:rain\\s?forest|river|jungle|forest|basin))',
+      home: 'https://www.amazon.com/', search: 'https://www.amazon.com/s?k=' },
+    { name: 'Costco', word: 'costco(?:\\.com)?', notShop: '',
+      home: 'https://www.costco.com/', search: 'https://www.costco.com/s?keyword=' },
+    { name: 'Walmart', word: 'wal-?mart(?:\\.com)?', notShop: '',
+      home: 'https://www.walmart.com/', search: 'https://www.walmart.com/search?q=' }
+  ];
+  // A message is a shop request when it says "on amazon", "at costco",
+  // "search costco" and the like. "Amazon river" or "who founded Costco"
+  // stay web searches.
+  var STORE_PREP = '(?:on|in|from|at|using|through|via|to)';
+  var STORE_VERB = '(?:search|searching|check|open|browse|look up|look in|look through|try|use|shop|scan)';
+  STORES.forEach(function (store) {
+    store.intent = new RegExp(
+      '(?:\\b' + STORE_PREP + '\\s+|\\b' + STORE_VERB + '\\s+(?:up\\s+)?)' + store.word + '\\b' + store.notShop, 'i');
+    store.words = new RegExp('[\\s,]*\\b(?:' + STORE_PREP + '\\s+)?' + store.word + '\\b[\\s,]*', 'i');
+  });
+  var SHOP_FILLER = /^(buy|order|purchase|shop for|shop|get|go|open|search|check|browse|look|try|use|take me|show me|find|the price of|price of|prices of|prices for|how much is|how much are|how much does|for|a|an|the|some|it|there|up)(\s+|$)/i;
+
+  // Returns { store, topic } for a shop request, where topic is what to look
+  // for ('' means just open the shop), or null when it isn't a shop request.
+  function storeRequest(message) {
+    for (var i = 0; i < STORES.length; i++) {
+      var store = STORES[i];
+      if (!store.intent.test(message)) continue;
+      var rest = message.replace(store.words, ' ').replace(/\s+/g, ' ').trim();
+      var topic = rest ? extractTopic(rest) : '';
+      var before;
+      do {
+        before = topic;
+        topic = topic.replace(SHOP_FILLER, '');
+      } while (topic !== before);
+      return { store: store, topic: topic.replace(/[?!.\s]+$/, '') };
+    }
+    return null;
+  }
+
+  // The chat can't load a shop's products itself, so the reply is a link
+  // straight to the shop's own results.
+  function storeReply(store, topic) {
+    if (!topic) {
+      return {
+        role: 'agent',
+        text: "Here's " + store.name + ':',
+        items: [{ title: 'Open ' + store.name, url: store.home, snippet: 'Opens ' + store.name + ' in a new tab.' }]
+      };
+    }
+    var label = '"' + shorten(topic, 60) + '"';
+    return {
+      role: 'agent',
+      text: "Here's " + label + ' on ' + store.name + ':',
+      items: [{
+        title: 'See ' + label + ' on ' + store.name,
+        url: store.search + encodeURIComponent(topic),
+        snippet: 'Opens ' + store.name + "'s search results in a new tab."
+      }]
+    };
+  }
+
+  // ---- News and today's date ----
+  // Headlines come from Wikipedia's daily "Current events" page, which is free
+  // and needs no account. Each headline links to the news site it came from.
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                'September', 'October', 'November', 'December'];
+  var NEWS_WORDS = /\b(news|headlines|current events)\b/i;
+  var WORLD_TODAY = /\bwhat(?:'s|s| is| has)? (?:happening|going on|happened)\b.*\b(?:world|today|right now|lately)\b/i;
+  // Words in a news request that aren't the subject, so "give me the news
+  // about cricket today" is news about just "cricket".
+  var NEWS_FILLER = {};
+  ('news headlines events stories story update updates the a an of for on about abt in from regarding with to ' +
+   "me us some any all latest recent current breaking today today's todays tonight now right daily this morning " +
+   "evening is are there what what's whats happening going and please up give tell show get read search find look")
+    .split(' ').forEach(function (word) { NEWS_FILLER[word] = true; });
+
+  function todayText() {
+    return new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  }
+
+  // Returns { topic } for a news request, where '' means the general news,
+  // or null when the message isn't asking for news.
+  function newsRequest(message) {
+    if (!NEWS_WORDS.test(message)) {
+      return WORLD_TODAY.test(message) ? { topic: '' } : null;
+    }
+    var rest = extractTopic(message)
+      .replace(/\b(top|latest|breaking|recent|current|daily|today'?s|world)\s+(news|headlines|stories)\b/ig, ' ');
+    var words = rest.split(/\s+/).filter(function (word) {
+      var plain = word.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9']+$/g, '');
+      return plain && !NEWS_FILLER[plain];
+    });
+    return { topic: words.join(' ').replace(/[?!.,\s]+$/, '') };
+  }
+
+  // The headlines listed for one day, mixed across subjects (politics, sport,
+  // science…) so they aren't all about one thing. Resolves to null when the
+  // page can't be reached.
+  function dayHeadlines(date) {
+    var page = 'Portal:Current_events/' + date.getFullYear() + '_' + MONTHS[date.getMonth()] + '_' + date.getDate();
+    return fetchJson('https://en.wikipedia.org/w/api.php?action=parse&page=' + encodeURIComponent(page) +
+                     '&prop=text&format=json&formatversion=2&origin=*').then(function (data) {
+      var html = data && data.parse && data.parse.text;
+      if (typeof html !== 'string') return [];
+      var content = new DOMParser().parseFromString(html, 'text/html').querySelector('.current-events-content');
+      if (!content) return [];
+      var groups = [];
+      Array.prototype.forEach.call(content.children, function (list) {
+        if (list.tagName !== 'UL') return;
+        var group = [];
+        list.querySelectorAll('li').forEach(function (entry) {
+          if (entry.querySelector('ul')) return;
+          var source = entry.querySelector('a.external');
+          var url = source ? safeUrl(source.getAttribute('href')) : '';
+          var text = entry.textContent.replace(/\s+/g, ' ').trim();
+          var longer;
+          do {
+            longer = text;
+            text = text.replace(/\s*\([^()]*\)$/, '');
+          } while (text !== longer);
+          if (url && text) group.push({ title: shorten(text, 170), url: url });
+        });
+        if (group.length) groups.push(group);
+      });
+      var mixed = [];
+      var round = 0;
+      function hasMore(group) { return group.length > round; }
+      for (; groups.some(hasMore); round++) {
+        for (var g = 0; g < groups.length; g++) {
+          if (groups[g][round]) mixed.push(groups[g][round]);
+        }
+      }
+      return mixed;
+    }).catch(function () { return null; });
+  }
+
+  function newsReply(topic) {
+    var dateLine = 'Today is ' + todayText() + '.';
+    if (topic) {
+      // News about one subject can't be loaded into the chat, so it's a link.
+      var label = '"' + shorten(topic, 60) + '"';
+      return Promise.resolve({
+        role: 'agent',
+        text: dateLine,
+        detail: "Here's the news about " + label + ':',
+        items: [{
+          title: 'See news about ' + label,
+          url: 'https://news.google.com/search?q=' + encodeURIComponent(topic),
+          snippet: 'Opens Google News in a new tab.'
+        }]
+      });
+    }
+    var more = { title: 'See more news', url: 'https://news.google.com/', snippet: 'Opens Google News in a new tab.' };
+    var now = new Date();
+    return Promise.all([dayHeadlines(now), dayHeadlines(new Date(now.getTime() - 86400000))]).then(function (days) {
+      if (days[0] === null && days[1] === null) {
+        return {
+          role: 'agent',
+          text: dateLine,
+          detail: "I couldn't reach the news. Check the internet connection and try again.",
+          items: [more]
+        };
+      }
+      var picks = (days[0] || []).slice(0, 6);
+      var detail = "Here are today's headlines:";
+      if (picks.length < 4) {
+        detail = picks.length
+          ? 'Here are the latest headlines:'
+          : "Nothing is listed for today yet, so here are yesterday's headlines:";
+        picks = picks.concat(days[1] || []).slice(0, 6);
+      }
+      if (!picks.length) detail = "I couldn't find any headlines right now. Try the full news:";
+      return { role: 'agent', text: dateLine, detail: detail, items: picks.concat(more) };
+    });
+  }
+
+  // ---- Small games ----
+  // These games are built in. The chat picks one by name; it can't invent a
+  // new game, because there is no AI behind it yet.
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function gameButton(label, onClick, extra) {
+    var button = el('button', 'game-btn' + (extra ? ' ' + extra : ''), label);
+    button.type = 'button';
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function gameStatus(text, quiet) {
+    var status = el('p', 'game-status', text);
+    if (!quiet) status.setAttribute('aria-live', 'polite');
+    return status;
+  }
+
+  function themeColor(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888888';
+  }
+
+  function pickRandom(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  function buildSnake(box) {
+    var SIZE = 15;
+    var CELL = 16;
+    var KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+                 w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
+    var status = gameStatus('Press Start, then steer with the arrow keys.');
+    var canvas = el('canvas');
+    canvas.width = canvas.height = SIZE * CELL;
+    var pen = canvas.getContext('2d');
+    var snake, dir, turn, food, score;
+    var timer = null;
+
+    function placeFood() {
+      do {
+        food = { x: Math.floor(Math.random() * SIZE), y: Math.floor(Math.random() * SIZE) };
+      } while (snake.some(function (part) { return part.x === food.x && part.y === food.y; }));
+    }
+    function draw() {
+      pen.fillStyle = themeColor('--bg');
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      pen.fillStyle = themeColor('--error');
+      pen.fillRect(food.x * CELL + 3, food.y * CELL + 3, CELL - 6, CELL - 6);
+      pen.fillStyle = themeColor('--accent');
+      snake.forEach(function (part) {
+        pen.fillRect(part.x * CELL + 1, part.y * CELL + 1, CELL - 2, CELL - 2);
+      });
+    }
+    function reset() {
+      snake = [{ x: 7, y: 7 }, { x: 6, y: 7 }, { x: 5, y: 7 }];
+      dir = { x: 1, y: 0 };
+      turn = dir;
+      score = 0;
+      placeFood();
+      draw();
+    }
+    function stop(text) {
+      clearInterval(timer);
+      timer = null;
+      status.textContent = text;
+      start.textContent = 'Play again';
+    }
+    function tick() {
+      // Stop quietly once the chat this game was in is closed.
+      if (!canvas.isConnected) { clearInterval(timer); timer = null; return; }
+      dir = turn;
+      var head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+      var crashed = head.x < 0 || head.y < 0 || head.x >= SIZE || head.y >= SIZE ||
+                    snake.some(function (part) { return part.x === head.x && part.y === head.y; });
+      if (crashed) { stop('Game over! Score: ' + score + '.'); return; }
+      snake.unshift(head);
+      if (head.x === food.x && head.y === food.y) {
+        score++;
+        status.textContent = 'Score: ' + score;
+        if (snake.length === SIZE * SIZE) { draw(); stop('You filled the board! Score: ' + score + '.'); return; }
+        placeFood();
+      } else {
+        snake.pop();
+      }
+      draw();
+    }
+    function steer(x, y) {
+      // The snake can't turn straight back into itself.
+      if (!timer || (x === -dir.x && y === -dir.y)) return;
+      turn = { x: x, y: y };
+    }
+    var start = gameButton('Start', function () {
+      reset();
+      status.textContent = 'Score: 0';
+      clearInterval(timer);
+      timer = setInterval(tick, 150);
+      box.focus();
+    }, 'go');
+
+    box.tabIndex = 0;
+    box.setAttribute('aria-label', 'Snake game');
+    box.addEventListener('keydown', function (event) {
+      var move = KEYS[event.key] || KEYS[String(event.key).toLowerCase()];
+      if (!move || !timer) return;
+      event.preventDefault();
+      steer(move[0], move[1]);
+    });
+
+    var row = el('div', 'game-row');
+    row.appendChild(start);
+    [['◀', 'Left', -1, 0], ['▲', 'Up', 0, -1], ['▼', 'Down', 0, 1], ['▶', 'Right', 1, 0]].forEach(function (way) {
+      var button = gameButton(way[0], function () { steer(way[2], way[3]); });
+      button.setAttribute('aria-label', way[1]);
+      row.appendChild(button);
+    });
+    box.appendChild(status);
+    box.appendChild(canvas);
+    box.appendChild(row);
+    reset();
+  }
+
+  function buildPaddle(box) {
+    var W = 240;
+    var H = 200;
+    var PAD = 54;
+    var R = 6;
+    var TOP = H - 12;
+    var status = gameStatus('Press Start, then move the paddle with the mouse or the arrow keys.');
+    var canvas = el('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var pen = canvas.getContext('2d');
+    var paddle = (W - PAD) / 2;
+    var ball = { x: W / 2, y: 40, dx: 0, dy: 0 };
+    var score = 0;
+    var held = 0;
+    var timer = null;
+
+    function movePaddle(x) {
+      paddle = Math.max(0, Math.min(W - PAD, x));
+    }
+    function draw() {
+      pen.fillStyle = themeColor('--bg');
+      pen.fillRect(0, 0, W, H);
+      pen.fillStyle = themeColor('--text');
+      pen.fillRect(paddle, TOP, PAD, 6);
+      pen.fillStyle = themeColor('--accent');
+      pen.beginPath();
+      pen.arc(ball.x, ball.y, R, 0, Math.PI * 2);
+      pen.fill();
+    }
+    function frame() {
+      if (!canvas.isConnected) { clearInterval(timer); timer = null; return; }
+      movePaddle(paddle + held * 4);
+      var before = ball.y;
+      ball.x += ball.dx;
+      ball.y += ball.dy;
+      if (ball.x < R) { ball.x = R; ball.dx = Math.abs(ball.dx); }
+      if (ball.x > W - R) { ball.x = W - R; ball.dx = -Math.abs(ball.dx); }
+      if (ball.y < R) { ball.y = R; ball.dy = Math.abs(ball.dy); }
+      var onPaddle = ball.dy > 0 && before + R <= TOP && ball.y + R >= TOP &&
+                     ball.x >= paddle - 4 && ball.x <= paddle + PAD + 4;
+      if (onPaddle) {
+        ball.y = TOP - R;
+        // Each bounce is a little faster, and the angle depends on where it hit.
+        ball.dy = -Math.min(5, Math.abs(ball.dy) * 1.04);
+        ball.dx = ((ball.x - (paddle + PAD / 2)) / (PAD / 2)) * 2.6;
+        score++;
+        status.textContent = 'Score: ' + score;
+      }
+      if (ball.y > H + R) {
+        clearInterval(timer);
+        timer = null;
+        status.textContent = 'Missed! Score: ' + score + '.';
+        start.textContent = 'Play again';
+      }
+      draw();
+    }
+    var start = gameButton('Start', function () {
+      ball = { x: W / 2, y: 40, dx: (Math.random() < 0.5 ? -1 : 1) * 1.6, dy: 2.2 };
+      score = 0;
+      held = 0;
+      movePaddle((W - PAD) / 2);
+      status.textContent = 'Score: 0';
+      clearInterval(timer);
+      timer = setInterval(frame, 16);
+      box.focus();
+    }, 'go');
+
+    canvas.addEventListener('pointermove', function (event) {
+      var edge = canvas.getBoundingClientRect();
+      if (edge.width) movePaddle((event.clientX - edge.left) * (W / edge.width) - PAD / 2);
+      if (!timer) draw();
+    });
+    box.tabIndex = 0;
+    box.setAttribute('aria-label', 'Paddle ball game');
+    function keyWay(event) {
+      var key = String(event.key).toLowerCase();
+      return (key === 'arrowleft' || key === 'a') ? -1 : (key === 'arrowright' || key === 'd') ? 1 : 0;
+    }
+    box.addEventListener('keydown', function (event) {
+      var way = keyWay(event);
+      if (!way) return;
+      event.preventDefault();
+      held = way;
+    });
+    box.addEventListener('keyup', function (event) {
+      if (keyWay(event) === held) held = 0;
+    });
+
+    var row = el('div', 'game-row');
+    row.appendChild(start);
+    [['◀', 'Left', -1], ['▶', 'Right', 1]].forEach(function (way) {
+      var button = gameButton(way[0], function () { movePaddle(paddle + way[2] * 30); if (!timer) draw(); });
+      button.setAttribute('aria-label', way[1]);
+      row.appendChild(button);
+    });
+    box.appendChild(status);
+    box.appendChild(canvas);
+    box.appendChild(row);
+    draw();
+  }
+
+  function buildTicTacToe(box) {
+    var LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    var status = gameStatus('');
+    var grid = el('div', 'game-grid');
+    grid.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    var cells = [];
+    var board, over;
+
+    function wins(mark) {
+      return LINES.some(function (line) {
+        return line.every(function (index) { return board[index] === mark; });
+      });
+    }
+    function open() {
+      var spots = [];
+      board.forEach(function (mark, index) { if (!mark) spots.push(index); });
+      return spots;
+    }
+    // A square that would finish a line of three for this mark, or -1.
+    function finishing(mark) {
+      var spot = -1;
+      open().some(function (index) {
+        board[index] = mark;
+        var done = wins(mark);
+        board[index] = '';
+        if (done) spot = index;
+        return done;
+      });
+      return spot;
+    }
+    function show() {
+      cells.forEach(function (cell, index) {
+        cell.textContent = board[index];
+        cell.disabled = over || !!board[index];
+        cell.setAttribute('aria-label', 'Square ' + (index + 1) + ', ' + (board[index] || 'empty'));
+      });
+    }
+    function end(text) {
+      over = true;
+      status.textContent = text;
+      show();
+    }
+    function play(index) {
+      if (over || board[index]) return;
+      board[index] = 'X';
+      if (wins('X')) { end('You win!'); return; }
+      if (!open().length) { end("It's a tie."); return; }
+      var spot = finishing('O');
+      if (spot < 0) spot = finishing('X');
+      if (spot < 0) spot = pickRandom(open());
+      board[spot] = 'O';
+      if (wins('O')) { end('The computer wins.'); return; }
+      if (!open().length) { end("It's a tie."); return; }
+      show();
+    }
+    function reset() {
+      board = ['', '', '', '', '', '', '', '', ''];
+      over = false;
+      status.textContent = 'Your turn. You are X.';
+      show();
+    }
+    for (var i = 0; i < 9; i++) {
+      (function (index) {
+        var cell = gameButton('', function () { play(index); });
+        cells.push(cell);
+        grid.appendChild(cell);
+      })(i);
+    }
+    var row = el('div', 'game-row');
+    row.appendChild(gameButton('New game', reset, 'go'));
+    box.appendChild(status);
+    box.appendChild(grid);
+    box.appendChild(row);
+    reset();
+  }
+
+  function buildMemory(box) {
+    var SYMBOLS = ['★', '●', '▲', '■', '♥', '♦'];
+    var status = gameStatus('');
+    var grid = el('div', 'game-grid');
+    grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
+    var open, matched, tries, locked;
+
+    function face(card, up) {
+      card.faceUp = up;
+      card.textContent = up ? card.symbol : '?';
+      card.setAttribute('aria-label', 'Card ' + card.number + ', ' + (up ? card.symbol : 'face down'));
+    }
+    function flip(card) {
+      if (locked || card.faceUp) return;
+      face(card, true);
+      open.push(card);
+      if (open.length < 2) return;
+      tries++;
+      var first = open[0];
+      var second = open[1];
+      open = [];
+      if (first.symbol === second.symbol) {
+        first.disabled = second.disabled = true;
+        matched++;
+        status.textContent = matched === SYMBOLS.length
+          ? 'You found them all in ' + tries + ' tries!'
+          : 'Pairs: ' + matched + ' of ' + SYMBOLS.length + '. Tries: ' + tries + '.';
+        return;
+      }
+      locked = true;
+      status.textContent = 'Not a pair. Tries: ' + tries + '.';
+      setTimeout(function () {
+        face(first, false);
+        face(second, false);
+        locked = false;
+      }, 800);
+    }
+    function reset() {
+      var deck = SYMBOLS.concat(SYMBOLS);
+      for (var i = deck.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var swap = deck[i];
+        deck[i] = deck[j];
+        deck[j] = swap;
+      }
+      grid.textContent = '';
+      open = [];
+      matched = 0;
+      tries = 0;
+      locked = false;
+      deck.forEach(function (symbol, index) {
+        var card = gameButton('?', function () { flip(card); });
+        card.symbol = symbol;
+        card.number = index + 1;
+        face(card, false);
+        grid.appendChild(card);
+      });
+      status.textContent = 'Find the ' + SYMBOLS.length + ' pairs. Click two cards.';
+    }
+    var row = el('div', 'game-row');
+    row.appendChild(gameButton('New game', reset, 'go'));
+    box.appendChild(status);
+    box.appendChild(grid);
+    box.appendChild(row);
+    reset();
+  }
+
+  function buildGuess(box) {
+    var status = gameStatus('');
+    var form = el('form', 'game-guess');
+    form.noValidate = true;
+    var input = el('input');
+    input.type = 'number';
+    input.min = 1;
+    input.max = 100;
+    input.setAttribute('inputmode', 'numeric');
+    input.setAttribute('aria-label', 'Your guess, from 1 to 100');
+    var guess = el('button', 'game-btn go', 'Guess');
+    guess.type = 'submit';
+    var secret, tries;
+
+    function reset() {
+      secret = 1 + Math.floor(Math.random() * 100);
+      tries = 0;
+      input.value = '';
+      input.disabled = guess.disabled = false;
+      status.textContent = "I'm thinking of a number from 1 to 100. What is it?";
+    }
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var number = Number(input.value);
+      if (input.value.trim() === '' || Math.floor(number) !== number || number < 1 || number > 100) {
+        status.textContent = 'Type a whole number from 1 to 100.';
+        return;
+      }
+      tries++;
+      input.value = '';
+      if (number === secret) {
+        status.textContent = 'Yes! It was ' + secret + '. You got it in ' + tries + (tries === 1 ? ' try.' : ' tries.');
+        input.disabled = guess.disabled = true;
+        return;
+      }
+      status.textContent = number + ' is too ' + (number < secret ? 'low' : 'high') + '. Tries: ' + tries + '.';
+      input.focus();
+    });
+    form.appendChild(input);
+    form.appendChild(guess);
+    var row = el('div', 'game-row');
+    row.appendChild(gameButton('New number', reset));
+    box.appendChild(status);
+    box.appendChild(form);
+    box.appendChild(row);
+    reset();
+  }
+
+  function buildDot(box) {
+    var SECONDS = 20;
+    var DOT = 36;
+    var status = gameStatus('Press Start, then click the dot as many times as you can.', true);
+    var field = el('div', 'game-field');
+    var dot = el('button', 'game-dot');
+    dot.type = 'button';
+    dot.setAttribute('aria-label', 'Dot');
+    dot.hidden = true;
+    var score, left;
+    var clock = null;
+    var hop = null;
+
+    function move() {
+      dot.style.left = Math.floor(Math.random() * Math.max(1, field.clientWidth - DOT)) + 'px';
+      dot.style.top = Math.floor(Math.random() * Math.max(1, field.clientHeight - DOT)) + 'px';
+    }
+    function stop() {
+      clearInterval(clock);
+      clearInterval(hop);
+      clock = hop = null;
+      dot.hidden = true;
+    }
+    function showScore() {
+      status.textContent = 'Score: ' + score + '. Time left: ' + left + 's.';
+    }
+    var start = gameButton('Start', function () {
+      stop();
+      score = 0;
+      left = SECONDS;
+      dot.hidden = false;
+      move();
+      showScore();
+      clock = setInterval(function () {
+        if (!field.isConnected) { stop(); return; }
+        left--;
+        if (left > 0) { showScore(); return; }
+        stop();
+        status.textContent = 'Time! You caught the dot ' + score + (score === 1 ? ' time.' : ' times.');
+        start.textContent = 'Play again';
+      }, 1000);
+      hop = setInterval(move, 900);
+    }, 'go');
+    dot.addEventListener('click', function () {
+      if (!clock) return;
+      score++;
+      move();
+      showScore();
+    });
+    field.appendChild(dot);
+    var row = el('div', 'game-row');
+    row.appendChild(start);
+    box.appendChild(status);
+    box.appendChild(field);
+    box.appendChild(row);
+  }
+
+  function buildRps(box) {
+    var BEATS = { Rock: 'Scissors', Paper: 'Rock', Scissors: 'Paper' };
+    var MOVES = ['Rock', 'Paper', 'Scissors'];
+    var status = gameStatus('Pick one.');
+    var tally = el('p', 'game-status', '');
+    var you = 0;
+    var computer = 0;
+
+    function showTally() {
+      tally.textContent = 'You ' + you + ' – Computer ' + computer;
+    }
+    var row = el('div', 'game-row');
+    MOVES.forEach(function (mine) {
+      row.appendChild(gameButton(mine, function () {
+        var theirs = pickRandom(MOVES);
+        var picks = 'You picked ' + mine.toLowerCase() + ', the computer picked ' + theirs.toLowerCase() + '. ';
+        if (mine === theirs) {
+          status.textContent = picks + "It's a tie.";
+        } else if (BEATS[mine] === theirs) {
+          you++;
+          status.textContent = picks + 'You win!';
+        } else {
+          computer++;
+          status.textContent = picks + 'The computer wins.';
+        }
+        showTally();
+      }));
+    });
+    showTally();
+    box.appendChild(status);
+    box.appendChild(tally);
+    box.appendChild(row);
+  }
+
+  // Shared frame for the action games: a canvas, a Start button, the keys,
+  // the mouse and on-screen buttons. Each game supplies start, step and draw.
+  function buildArcade(box, game, skin) {
+    var W = 240;
+    var H = game.height;
+    var status = gameStatus(game.hint);
+    var canvas = el('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var pen = canvas.getContext('2d');
+    // left/right are held keys. move, nudge, tap and tapX last one frame.
+    var input = { left: false, right: false, move: 0, nudge: 0, tap: false, tapX: null, pointer: null };
+    var state = game.start();
+    var timer = null;
+
+    function draw() {
+      var paint = { bg: themeColor('--bg'), text: themeColor('--text'), accent: themeColor('--accent'),
+                    danger: themeColor('--error'), muted: themeColor('--muted'), line: themeColor('--line') };
+      pen.fillStyle = paint.bg;
+      pen.fillRect(0, 0, W, H);
+      game.draw(pen, state, paint, skin);
+    }
+    function frame() {
+      // Stop quietly once the chat this game was in is closed.
+      if (!canvas.isConnected) { clearInterval(timer); timer = null; return; }
+      var before = state.score;
+      var alive = game.step(state, input);
+      input.move = input.nudge = 0;
+      input.tap = false;
+      input.tapX = null;
+      if (state.score !== before) status.textContent = 'Score: ' + state.score;
+      draw();
+      if (alive === false) {
+        clearInterval(timer);
+        timer = null;
+        status.textContent = game.over + ' Score: ' + state.score + '.';
+        start.textContent = 'Play again';
+      }
+    }
+    var start = gameButton('Start', function () {
+      state = game.start();
+      input.left = input.right = input.tap = false;
+      input.move = input.nudge = 0;
+      input.tapX = input.pointer = null;
+      status.textContent = 'Score: 0';
+      clearInterval(timer);
+      timer = setInterval(frame, 16);
+      box.focus();
+    }, 'go');
+
+    function keyName(event) {
+      var key = String(event.key).toLowerCase();
+      if (key === 'arrowleft' || key === 'a') return 'left';
+      if (key === 'arrowright' || key === 'd') return 'right';
+      if (key === 'arrowup' || key === 'w' || key === ' ') return 'up';
+      return '';
+    }
+    function pointerX(event) {
+      var edge = canvas.getBoundingClientRect();
+      return edge.width ? (event.clientX - edge.left) * (W / edge.width) : null;
+    }
+    box.tabIndex = 0;
+    box.setAttribute('aria-label', game.label);
+    box.addEventListener('keydown', function (event) {
+      var name = keyName(event);
+      if (!name || !timer) return;
+      event.preventDefault();
+      if (name === 'up') {
+        if (!event.repeat) input.tap = true;
+        return;
+      }
+      input[name] = true;
+      input.pointer = null;
+      if (!event.repeat) input.move = name === 'left' ? -1 : 1;
+    });
+    box.addEventListener('keyup', function (event) {
+      var name = keyName(event);
+      if (name === 'left' || name === 'right') input[name] = false;
+    });
+    box.addEventListener('focusout', function () { input.left = input.right = false; });
+    canvas.addEventListener('pointermove', function (event) { input.pointer = pointerX(event); });
+    canvas.addEventListener('pointerdown', function (event) {
+      input.pointer = input.tapX = pointerX(event);
+      input.tap = true;
+    });
+
+    var row = el('div', 'game-row');
+    row.appendChild(start);
+    game.buttons.forEach(function (spec) {
+      var button = gameButton(spec[0], function () {
+        if (!timer) return;
+        if (spec[2] === 'tap') { input.tap = true; return; }
+        input.move = input.nudge = spec[2] === 'left' ? -1 : 1;
+        input.pointer = null;
+      });
+      if (spec[1] !== spec[0]) button.setAttribute('aria-label', spec[1]);
+      row.appendChild(button);
+    });
+    box.appendChild(status);
+    box.appendChild(canvas);
+    box.appendChild(row);
+    draw();
+  }
+
+  var SIDE_BUTTONS = [['◀', 'Left', 'left'], ['▶', 'Right', 'right']];
+
+  // Where something that slides left and right should be this frame.
+  function slide(x, input, min, max) {
+    if (input.pointer != null) x = input.pointer;
+    x += ((input.right ? 1 : 0) - (input.left ? 1 : 0)) * 4 + input.nudge * 26;
+    return Math.max(min, Math.min(max, x));
+  }
+
+  // Draws a picture (an emoji) centred on a point. flip mirrors it so it
+  // faces right; turn points a sideways vehicle up the road.
+  var TURNED = ['🚚', '🚲', '🛹'];
+  function stamp(pen, picture, x, y, size, color, flip, turn) {
+    pen.save();
+    pen.translate(x, y);
+    if (flip) pen.scale(-1, 1);
+    if (turn) pen.rotate(Math.PI / 2);
+    pen.font = size + 'px sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillStyle = color;
+    pen.fillText(picture, 0, 0);
+    pen.restore();
+  }
+
+  function drawCar(pen, x, y, body, glass) {
+    pen.fillStyle = body;
+    pen.fillRect(x, y, 28, 40);
+    pen.fillStyle = glass;
+    pen.fillRect(x + 4, y + 8, 20, 8);
+    pen.fillRect(x + 4, y + 27, 20, 5);
+  }
+
+  var RACING = {
+    label: 'Car racing game',
+    height: 260,
+    hint: 'Press Start, then change lanes with the arrow keys.',
+    over: 'Crash!',
+    buttons: SIDE_BUTTONS,
+    start: function () {
+      return { score: 0, lane: 1, cars: [], speed: 2.4, sinceCar: 0, road: 0 };
+    },
+    step: function (s, input) {
+      if (input.move) s.lane += input.move;
+      else if (input.tapX != null) s.lane = Math.floor(input.tapX / 80);
+      s.lane = Math.max(0, Math.min(2, s.lane));
+      s.road = (s.road + s.speed) % 40;
+      s.sinceCar += s.speed;
+      // One car at a time, far enough apart that there is always a way past.
+      if (s.sinceCar >= 120) {
+        s.sinceCar = 0;
+        s.cars.push({ lane: Math.floor(Math.random() * 3), y: -44 });
+      }
+      var crashed = false;
+      s.cars = s.cars.filter(function (car) {
+        car.y += s.speed;
+        if (car.lane === s.lane && car.y + 40 > 206 && car.y < 246) crashed = true;
+        if (car.y <= 260) return true;
+        s.score++;
+        s.speed = Math.min(6.5, s.speed + 0.08);
+        return false;
+      });
+      return !crashed;
+    },
+    draw: function (pen, s, paint, skin) {
+      pen.fillStyle = paint.line;
+      for (var lane = 1; lane < 3; lane++) {
+        for (var y = s.road - 40; y < 260; y += 40) pen.fillRect(lane * 80 - 2, y, 4, 20);
+      }
+      s.cars.forEach(function (car) {
+        if (skin) stamp(pen, skin.bad, car.lane * 80 + 40, car.y + 20, 30, paint.text);
+        else drawCar(pen, car.lane * 80 + 26, car.y, paint.danger, paint.bg);
+      });
+      if (skin) stamp(pen, skin.hero, s.lane * 80 + 40, 226, 32, paint.text, false, TURNED.indexOf(skin.hero) !== -1);
+      else drawCar(pen, s.lane * 80 + 26, 206, paint.accent, paint.bg);
+    }
+  };
+
+  var SHOOTER = {
+    label: 'Space shooter game',
+    height: 260,
+    hint: 'Press Start, then move with the mouse or the arrow keys. The ship shoots by itself.',
+    over: 'A rock got past you!',
+    buttons: SIDE_BUTTONS,
+    start: function () {
+      return { score: 0, x: 120, shots: [], rocks: [], clock: 0, speed: 1.1 };
+    },
+    step: function (s, input) {
+      s.x = slide(s.x, input, 14, 226);
+      s.clock++;
+      if (s.clock % 14 === 0) s.shots.push({ x: s.x, y: 226 });
+      if (s.clock % Math.max(24, 60 - s.score) === 0) {
+        s.rocks.push({ x: 16 + Math.random() * 208, y: -14, r: 9 + Math.random() * 5 });
+      }
+      s.shots = s.shots.filter(function (shot) {
+        shot.y -= 6;
+        return shot.y > -8;
+      });
+      var lost = false;
+      s.rocks = s.rocks.filter(function (rock) {
+        rock.y += s.speed;
+        var shotDown = false;
+        s.shots = s.shots.filter(function (shot) {
+          var miss = shotDown || Math.abs(shot.x - rock.x) > rock.r + 2 || Math.abs(shot.y - rock.y) > rock.r + 4;
+          if (!miss) shotDown = true;
+          return miss;
+        });
+        if (shotDown) {
+          s.score++;
+          s.speed = Math.min(3, s.speed + 0.03);
+          return false;
+        }
+        var onShip = Math.abs(rock.x - s.x) < rock.r + 10 && Math.abs(rock.y - 240) < rock.r + 8;
+        if (onShip || rock.y + rock.r >= 260) lost = true;
+        return true;
+      });
+      return !lost;
+    },
+    draw: function (pen, s, paint, skin) {
+      s.rocks.forEach(function (rock) {
+        if (skin) { stamp(pen, skin.bad, rock.x, rock.y, rock.r * 2.3, paint.text); return; }
+        pen.fillStyle = paint.muted;
+        pen.beginPath();
+        pen.arc(rock.x, rock.y, rock.r, 0, Math.PI * 2);
+        pen.fill();
+      });
+      pen.fillStyle = paint.text;
+      s.shots.forEach(function (shot) { pen.fillRect(shot.x - 1.5, shot.y - 5, 3, 10); });
+      if (skin) { stamp(pen, skin.hero, s.x, 240, 26, paint.text); return; }
+      pen.fillStyle = paint.accent;
+      pen.beginPath();
+      pen.moveTo(s.x, 228);
+      pen.lineTo(s.x + 12, 252);
+      pen.lineTo(s.x - 12, 252);
+      pen.closePath();
+      pen.fill();
+    }
+  };
+
+  var JUMPER = {
+    label: 'Jumping game',
+    height: 180,
+    hint: 'Press Start, then jump with the space bar, the up arrow or a click.',
+    over: 'Ouch!',
+    buttons: [['Jump', 'Jump', 'tap']],
+    start: function () {
+      // y is how high the runner is above the ground.
+      return { score: 0, y: 0, vy: 0, blocks: [], speed: 2.8, next: 60 };
+    },
+    step: function (s, input) {
+      if (input.tap && s.y === 0) s.vy = 7.4;
+      s.y += s.vy;
+      s.vy -= 0.42;
+      if (s.y <= 0) { s.y = 0; s.vy = 0; }
+      s.next -= s.speed;
+      if (s.next <= 0) {
+        s.blocks.push({ x: 250, w: 12 + Math.floor(Math.random() * 2) * 6, h: 16 + Math.floor(Math.random() * 3) * 7 });
+        s.next = 120 + Math.random() * 90 + s.speed * 12;
+      }
+      var hit = false;
+      s.blocks = s.blocks.filter(function (block) {
+        block.x -= s.speed;
+        if (block.x < 58 && block.x + block.w > 40 && s.y < block.h) hit = true;
+        if (block.x + block.w > 0) return true;
+        s.score++;
+        s.speed = Math.min(5, s.speed + 0.1);
+        return false;
+      });
+      return !hit;
+    },
+    draw: function (pen, s, paint, skin) {
+      pen.fillStyle = paint.line;
+      pen.fillRect(0, 150, 240, 2);
+      pen.fillStyle = paint.danger;
+      s.blocks.forEach(function (block) {
+        if (skin) stamp(pen, skin.bad, block.x + block.w / 2, 150 - block.h / 2, block.h + 2, paint.text);
+        else pen.fillRect(block.x, 150 - block.h, block.w, block.h);
+      });
+      if (skin) { stamp(pen, skin.hero, 49, 139 - s.y, 22, paint.text, true); return; }
+      pen.fillStyle = paint.accent;
+      pen.fillRect(40, 132 - s.y, 18, 18);
+    }
+  };
+
+  var CATCHER = {
+    label: 'Catch the stars game',
+    height: 240,
+    hint: 'Press Start, then move the basket with the mouse or the arrow keys.',
+    over: 'You dropped three stars.',
+    buttons: SIDE_BUTTONS,
+    start: function () {
+      return { score: 0, x: 120, stars: [], clock: 0, speed: 1.6, missed: 0 };
+    },
+    step: function (s, input) {
+      s.x = slide(s.x, input, 22, 218);
+      if (s.clock % Math.max(34, 70 - s.score * 2) === 0) s.stars.push({ x: 12 + Math.random() * 216, y: -8 });
+      s.clock++;
+      s.stars = s.stars.filter(function (star) {
+        star.y += s.speed;
+        if (star.y >= 212 && star.y <= 228 && Math.abs(star.x - s.x) <= 27) {
+          s.score++;
+          s.speed = Math.min(4, s.speed + 0.06);
+          return false;
+        }
+        if (star.y > 248) { s.missed++; return false; }
+        return true;
+      });
+      return s.missed < 3;
+    },
+    draw: function (pen, s, paint, skin) {
+      // Three marks in the corner show how many stars can still be dropped.
+      for (var i = 0; i < 3; i++) {
+        pen.fillStyle = i < s.missed ? paint.danger : paint.line;
+        pen.fillRect(8 + i * 12, 8, 8, 8);
+      }
+      pen.fillStyle = paint.accent;
+      s.stars.forEach(function (star) {
+        if (skin) { stamp(pen, skin.good, star.x, star.y, 18, paint.text); return; }
+        pen.beginPath();
+        pen.moveTo(star.x, star.y - 8);
+        pen.lineTo(star.x + 6, star.y);
+        pen.lineTo(star.x, star.y + 8);
+        pen.lineTo(star.x - 6, star.y);
+        pen.closePath();
+        pen.fill();
+      });
+      if (skin) { stamp(pen, skin.hero, s.x, 224, 30, paint.text); return; }
+      pen.fillStyle = paint.text;
+      pen.fillRect(s.x - 22, 220, 44, 10);
+    }
+  };
+
+  var DODGER = {
+    label: 'Dodging game',
+    height: 240,
+    hint: 'Press Start, then move with the mouse or the arrow keys.',
+    over: 'Got you!',
+    buttons: SIDE_BUTTONS,
+    start: function () {
+      return { score: 0, x: 120, things: [], clock: 0, speed: 1.8 };
+    },
+    step: function (s, input) {
+      s.x = slide(s.x, input, 14, 226);
+      if (s.clock % Math.max(16, 44 - s.score) === 0) s.things.push({ x: 14 + Math.random() * 212, y: -12 });
+      s.clock++;
+      var hit = false;
+      s.things = s.things.filter(function (thing) {
+        thing.y += s.speed;
+        if (Math.abs(thing.x - s.x) < 20 && Math.abs(thing.y - 224) < 18) hit = true;
+        if (thing.y <= 252) return true;
+        s.score++;
+        s.speed = Math.min(4.5, s.speed + 0.04);
+        return false;
+      });
+      return !hit;
+    },
+    draw: function (pen, s, paint, skin) {
+      s.things.forEach(function (thing) {
+        if (skin) { stamp(pen, skin.bad, thing.x, thing.y, 22, paint.text); return; }
+        pen.fillStyle = paint.danger;
+        pen.beginPath();
+        pen.arc(thing.x, thing.y, 10, 0, Math.PI * 2);
+        pen.fill();
+      });
+      if (skin) { stamp(pen, skin.hero, s.x, 224, 26, paint.text); return; }
+      pen.fillStyle = paint.accent;
+      pen.fillRect(s.x - 11, 213, 22, 22);
+    }
+  };
+
+  function arcadeBuilder(game) {
+    return function (box, skin) { buildArcade(box, game, skin); };
+  }
+
+  var GAME_KINDS = [
+    { key: 'snake', name: 'Snake', build: buildSnake, words: /\bsnake\b/i,
+      how: "Press Start and steer with the arrow keys or the arrow buttons. Eat the red squares, and don't hit the walls or yourself." },
+    { key: 'racing', name: 'Car racing', build: arcadeBuilder(RACING), arcade: true,
+      words: /\bcars?\b|\brac(?:e|es|ing|er)\b|\bdriv(?:e|ing|er)\b|\btraffic\b|\broad\b/i,
+      how: 'Press Start and change lanes with the arrow keys, the arrow buttons or a click on a lane. Pass the red cars without crashing. It speeds up.' },
+    { key: 'shooter', name: 'Space shooter', build: arcadeBuilder(SHOOTER), arcade: true,
+      words: /\bshoot(?:er|ing)?\b|\basteroids?\b|\blasers?\b|\bblast(?:er|ing)?\b/i,
+      how: "Press Start and move the ship with the mouse or the arrow keys. It shoots by itself. Don't let a rock hit you or get past." },
+    { key: 'jumper', name: 'Jumper', build: arcadeBuilder(JUMPER), arcade: true,
+      words: /\bjump(?:s|ing|er)?\b|\brunn(?:er|ing)\b|\bobstacles?\b|\bhurdles?\b|\bplatform(?:er)?\b|\bhopp?(?:ing)?\b/i,
+      how: 'Press Start and jump over the red blocks with the space bar, the up arrow, a click or the Jump button. It speeds up.' },
+    { key: 'catcher', name: 'Catch the stars', build: arcadeBuilder(CATCHER), arcade: true,
+      words: /\bfalling\b|\bstars?\b|\bbasket\b|\bcollect(?:ing)?\b|\bcatching\b/i,
+      how: 'Press Start and move the basket with the mouse or the arrow keys. Catch the falling stars. The game ends when you drop three.' },
+    { key: 'dodger', name: 'Dodge', build: arcadeBuilder(DODGER), arcade: true,
+      words: /\bdodg(?:e|ing|er)\b|\bavoid(?:ing)?\b|\bescap(?:e|ing)\b|\bsurviv(?:e|al|ing)\b|\brun away\b/i,
+      how: "Press Start and move with the mouse or the arrow keys. Don't let a red ball touch you. It speeds up." },
+    { key: 'tictactoe', name: 'Tic-tac-toe', build: buildTicTacToe,
+      words: /\btic[\s-]?tac[\s-]?toe\b|\bnoughts and crosses\b|\bx'?s and o'?s\b/i,
+      how: 'You are X and the computer is O. Get three in a row to win.' },
+    { key: 'memory', name: 'Memory match', build: buildMemory,
+      words: /\bmemory\b|\bmatching\b|\bmatch (?:the )?(?:cards|pairs)\b|\bpairs\b/i,
+      how: 'Click two cards to turn them over. Find all six pairs in as few tries as you can.' },
+    { key: 'guess', name: 'Guess the number', build: buildGuess, words: /\bguess(?:ing)?\b|\bnumbers?\b|\bmath\b/i,
+      how: "Type a number and press Guess. I'll say if it's too high or too low." },
+    { key: 'dot', name: 'Catch the dot', build: buildDot, weak: true,
+      words: /\bcatch\b|\bdot\b|\bclick(?:er|ing)?\b|\breaction\b|\bwhack\b/i,
+      how: 'Press Start and click the red dot as many times as you can in 20 seconds. It keeps moving.' },
+    { key: 'paddle', name: 'Paddle ball', build: buildPaddle, weak: true,
+      words: /\bpaddle\b|\bping[\s-]?pong\b|\bpong\b|\bbounc(?:e|ing|y)\b|\bball\b/i,
+      how: "Press Start and move the paddle with the mouse or the arrow keys. Keep the ball from falling. It speeds up." },
+    { key: 'rps', name: 'Rock paper scissors', build: buildRps, words: /\brock\b.*\bpaper\b|\bscissors\b/i,
+      how: 'Pick rock, paper or scissors. Rock beats scissors, scissors beats paper, paper beats rock.' }
+  ];
+  var GAME_BUILDERS = {};
+  var GAME_BY_KEY = {};
+  GAME_KINDS.forEach(function (kind) {
+    GAME_BUILDERS[kind.key] = kind.build;
+    GAME_BY_KEY[kind.key] = kind;
+  });
+
+  // What a game can be about. Each row is: words to listen for, the picture
+  // you play as, the picture to catch, the picture to keep away from, and
+  // the kind of game it becomes when no kind was asked for.
+  var THEMES = [
+    ['cats?|kitt(?:en|ens|y|ies)', '🐱', '🐟', '', 'catcher'],
+    ['dogs?|pupp(?:y|ies)', '🐶', '🦴', '', 'catcher'],
+    ['hors(?:e|es)|pon(?:y|ies)|riding|cowboys?', '🐴', '🍎', '', 'jumper'],
+    ['bunn(?:y|ies)|rabbits?', '🐰', '🥕', '', 'catcher'],
+    ['monkeys?|gorillas?|apes?', '🐵', '🍌', '', 'catcher'],
+    ['bears?|pandas?', '🐻', '🍯', '', 'catcher'],
+    ['mouse|mice|hamsters?', '🐭', '🧀', '🐱', 'catcher'],
+    ['penguins?', '🐧', '🐟', '', 'catcher'],
+    ['birds?|chickens?|ducks?|owls?', '🐦', '🐛', '', 'catcher'],
+    ['fish(?:es|ing)?|ocean|sea|sharks?|underwater|swimming', '🐟', '💧', '🦈', 'dodger'],
+    ['dinosaurs?|dinos?|t-?rex', '🦖', '🍖', '☄️', 'dodger', true],
+    ['dragons?', '🐲', '💎', '⚔️', 'catcher'],
+    ['unicorns?|rainbows?', '🦄', '⭐', '', 'catcher'],
+    ['frogs?', '🐸', '🐞', '', 'catcher'],
+    ['bees?|butterfl(?:y|ies)|flowers?|gardens?', '🐝', '🌸', '', 'catcher'],
+    ['cows?|pigs?|farm(?:s|er|ers|ing)?|sheep|eggs?', '🐮', '🌽', '', 'catcher'],
+    ['robots?', '🤖', '🔋', '💥', 'catcher'],
+    ['aliens?|ufos?', '🛸', '⭐', '👾', 'shooter'],
+    ['rockets?|space(?:ship|ships)?|astronauts?|planets?|moon|galaxy', '🚀', '⭐', '☄️', 'shooter'],
+    ['zombies?', '🏃', '⭐', '🧟', 'dodger'],
+    ['ghosts?|haunted|spooky|halloween|pumpkins?', '🎃', '🍬', '👻', 'dodger'],
+    ['monsters?', '🏃', '⭐', '👹', 'dodger'],
+    ['ninjas?', '🥷', '⭐', '💣', 'dodger'],
+    ['superhero(?:es)?|hero(?:es)?', '🦸', '⭐', '💥', 'dodger'],
+    ['knights?|swords?|castles?', '🤺', '👑', '🐲', 'dodger'],
+    ['pirates?|treasures?|gold|coins?|money', '⛵', '💰', '💣', 'catcher'],
+    ['princess(?:es)?|queens?|kings?|crowns?|jewels?|diamonds?', '👑', '💎', '', 'catcher'],
+    ['santa|christmas|presents?|gifts?', '🎅', '🎁', '', 'catcher'],
+    ['snow(?:man|men|ball|balls|flakes?)?|winter|ice', '⛄', '❄️', '', 'catcher'],
+    ['rain(?:ing|y)?|umbrellas?|storms?|lightning', '☂️', '💧', '⚡', 'dodger'],
+    ['pizzas?', '🍽️', '🍕', '', 'catcher'],
+    ['burgers?|hamburgers?', '🍽️', '🍔', '', 'catcher'],
+    ['cakes?|cupcakes?|baking|bakery', '🍽️', '🍰', '', 'catcher'],
+    ['cand(?:y|ies)|sweets|chocolates?|lollipops?', '🎒', '🍬', '', 'catcher'],
+    ['ice cream', '🍽️', '🍦', '', 'catcher'],
+    ['cookies?', '🍽️', '🍪', '', 'catcher'],
+    ['donuts?|doughnuts?', '🍽️', '🍩', '', 'catcher'],
+    ['apples?|fruits?|strawberr(?:y|ies)|bananas?', '🧺', '🍎', '', 'catcher'],
+    ['cook(?:s|ing)?|chefs?|kitchens?|food|restaurants?|eating', '🍳', '🍅', '', 'catcher'],
+    ['soccer|football|goalies?|goalkeepers?', '🥅', '⚽', '', 'catcher'],
+    ['basketballs?|hoops?', '🧺', '🏀', '', 'catcher'],
+    ['baseballs?', '🧤', '⚾', '', 'catcher'],
+    ['skat(?:e|es|ing|eboard|eboards|eboarding)', '🛹', '⭐', '', 'jumper'],
+    ['bikes?|bicycles?|cycling|motorcycles?|motorbikes?', '🚲', '⭐', '', 'jumper'],
+    ['trucks?|bus(?:es)?|trains?', '🚚', '⭐', '', 'racing'],
+    ['planes?|airplanes?|jets?|flying|helicopters?', '✈️', '⭐', '☁️', 'dodger'],
+    ['music|songs?|singing|pianos?|guitars?|danc(?:e|ing)', '🎧', '🎵', '', 'catcher'],
+    ['balloons?|part(?:y|ies)|birthdays?', '🤲', '🎈', '', 'catcher'],
+    ['school|homework|books?|reading', '🎒', '📚', '', 'catcher']
+  ].map(function (row) {
+    return { words: new RegExp('\\b(?:' + row[0] + ')\\b', 'i'), hero: row[1], good: row[2], bad: row[3],
+             kind: row[4], noJump: !!row[5] };
+  });
+  // What stands in when a theme has no picture of its own for a job.
+  var PLAIN_BAD = { racing: '🚧', shooter: '☄️', jumper: '🚧', dodger: '☄️', catcher: '☄️' };
+  // Famous games are someone else's work, so it makes its own instead.
+  var REAL_GAMES = /\b(minecraft|roblox|fortnite|mario|luigi|sonic|pok[eé]mon|pikachu|zelda|tetris|pac[\s-]?man|flappy bird|angry birds|among us|candy crush|subway surfers|geometry dash|call of duty|gta|grand theft auto|fnaf|five nights at freddy'?s|kirby|donkey kong|space invaders|clash of clans|clash royale|brawl stars|temple run|fruit ninja|plants vs\.? zombies|cuphead|undertale|terraria|halo|overwatch|valorant|rocket league|fall guys|stumble guys)\b/i;
+  var GAME_WORD = /\bgames?\b/i;
+  var GAME_ASK = /\b(make|build|create|code|program|design|write|play|start|open|give me|i want|i need|can i have|let'?s play|wanna play)\b/i;
+  var GAME_MAKE = /\b(make|build|create|code|program|play)\b/i;
+  // Names that mean a game even without the word "game": "make pong".
+  var GAME_NAMES = /\bsnake\b|\btic[\s-]?tac[\s-]?toe\b|\bpong\b|\bping[\s-]?pong\b|\brock\b.*\bpaper\b|\bspace shooter\b/i;
+  // "How do you make a game" and "buy a game" are questions for the web.
+  var GAME_NOT = /^(how|why|who|when|where|what|which)\b|\b(buy|order|price|cost|download|install|news|review|reviews)\b/i;
+  var GAME_PHRASE = /\b(?:make|build|create|code|program|design|write|play)\s+(.{1,48}?)\s+games?\b/i;
+  var SIZE_WORDS = /^(?:me|us|a|an|the|some|my|own|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more)$/i;
+
+  // The words used for the game: "can you make me a small car racing game"
+  // is "small car racing". Size words are dropped too when plain is set.
+  function gamePhrase(message, plain) {
+    var asked = message.match(GAME_PHRASE);
+    if (!asked) return '';
+    var drop = plain ? SIZE_WORDS : /^(?:me|us|a|an|the|some|my|own)$/i;
+    var words = asked[1].trim().split(/\s+/);
+    while (words.length && drop.test(words[0])) words.shift();
+    return words.join(' ');
+  }
+
+  // The pictures a game is drawn with, or null to draw plain shapes.
+  function gameSkin(theme, kind) {
+    if (!theme || !kind.arcade) return null;
+    return { hero: theme.hero, good: theme.good || '⭐', bad: theme.bad || PLAIN_BAD[kind.key] };
+  }
+
+  // A saved skin is only used if it still looks like one.
+  function cleanSkin(skin) {
+    function short(text) { return typeof text === 'string' && text.length > 0 && text.length <= 12; }
+    return skin && short(skin.hero) && short(skin.good) && short(skin.bad)
+      ? { hero: skin.hero, good: skin.good, bad: skin.bad } : null;
+  }
+
+  function gameHow(kind, skin) {
+    if (!skin) return kind.how;
+    var move = 'Press Start and move ' + skin.hero + ' with the mouse or the arrow keys. ';
+    if (kind.key === 'catcher') return move + 'Catch the ' + skin.good + '. The game ends when you drop three.';
+    if (kind.key === 'dodger') return move + "Don't let a " + skin.bad + ' touch you. It speeds up.';
+    if (kind.key === 'shooter') return move + "It shoots by itself. Don't let a " + skin.bad + ' hit you or get past.';
+    if (kind.key === 'jumper') {
+      return 'Press Start and make ' + skin.hero + ' jump over the ' + skin.bad +
+             ' with the space bar, the up arrow, a click or the Jump button. It speeds up.';
+    }
+    return 'Press Start and change lanes with the arrow keys, the arrow buttons or a click on a lane. Pass the ' +
+           skin.bad + ' without crashing. It speeds up.';
+  }
+
+  // Works out what game a message asks for. Returns null when it isn't a
+  // game request, { real } when it names a famous game, { menu: true } when
+  // no kind of game was named, and otherwise { kind, skin, label, guess }.
+  // After "What small game do you want?", just the name is enough.
+  function gameRequest(message, asked) {
+    var kind = GAME_KINDS.filter(function (known) { return known.words.test(message); })[0] || null;
+    var theme = THEMES.filter(function (known) { return known.words.test(message); })[0] || null;
+    var real = message.match(REAL_GAMES);
+    var isGame = (asked && (kind || theme || real)) ||
+                 (real && /\b(make|build|create|code|program)\b/i.test(message) && !GAME_NOT.test(message.trim())) ||
+                 (!GAME_NOT.test(message.trim()) &&
+                  ((GAME_ASK.test(message) && GAME_WORD.test(message)) ||
+                   (kind && (/\bplay\b/i.test(message) || (GAME_NAMES.test(message) && GAME_MAKE.test(message))))));
+    if (!isGame) return null;
+    if (real) {
+      return { real: real[1].replace(/(^|[\s-])[a-z]/g, function (letter) { return letter.toUpperCase(); }) };
+    }
+
+    var phrase = gamePhrase(message, false);
+    var plain = gamePhrase(message, true);
+    if (asked && !phrase) {
+      // The answer to "what game?" is the name on its own: "a cat game".
+      phrase = plain = message.replace(/[?!.\s]+$/, '').replace(/\s+games?$/i, '').split(/\s+/)
+        .filter(function (word, index, all) { return index > 0 || all.length === 1 || !SIZE_WORDS.test(word); }).join(' ');
+    }
+    var guess = false;
+    // A theme decides the kind when none was named, when the named kind is a
+    // loose match like "ball", or when the pairing would copy a famous game.
+    if (theme && (!kind || kind.weak || (theme.noJump && kind.key === 'jumper'))) kind = GAME_BY_KEY[theme.kind];
+    if (!kind) {
+      if (!plain) return { menu: true };
+      // Nothing it knows was named, so it picks a game it can make.
+      var total = 0;
+      for (var i = 0; i < plain.length; i++) total += plain.charCodeAt(i);
+      kind = GAME_BY_KEY[['catcher', 'dodger', 'jumper'][total % 3]];
+      guess = true;
+    }
+    var fits = phrase && phrase.length <= 40 && (kind.words.test(phrase) || (theme && theme.words.test(phrase)));
+    var skin = gameSkin(theme, kind);
+    return { kind: kind, skin: skin, guess: guess, wanted: plain,
+             label: (fits ? phrase : skin ? skin.hero : kind.name) + ' game' };
+  }
+
+  function gameMenuReply(game) {
+    if (game.real) {
+      return {
+        role: 'agent',
+        text: "I can't copy real games like " + shorten(game.real, 30) + ', but I can make my own small games.',
+        detail: 'Tell me what kind, like "a jumping game", "a cat game" or "car racing".'
+      };
+    }
+    return {
+      role: 'agent',
+      text: 'What small game do you want? Say almost anything, like "a cat game", "a pizza game" or "car racing".',
+      detail: 'I also know ' + GAME_KINDS.filter(function (kind) { return !kind.arcade; })
+        .map(function (kind) { return kind.name; }).join(', ') + '.'
+    };
+  }
+
+  function gameReply(game) {
+    var reply = { role: 'agent', text: "Here's your " + shorten(game.label, 60) + '!',
+                  detail: gameHow(game.kind, game.skin), game: game.kind.key };
+    if (game.skin) reply.skin = game.skin;
+    if (game.guess) {
+      reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) +
+                   '" game yet, so I made a small game I do know: ' + game.kind.name + '.';
+    }
+    return reply;
+  }
+
+  // ---- Weather ----
+  // Weather comes from Open-Meteo, which is free and needs no account. The
+  // last place asked about is remembered, so "what's the weather" works alone.
+  var PLACE_KEY = 'laptopAgent.place';
+  var WEATHER_WORDS = /\b(weather|forecast|temperature|temp)\b/i;
+  var WEATHER_ASK = /\b(?:is it|is it going to|will it|will it be|going to|gonna)\s+(?:be\s+)?(?:rain|raining|rainy|snow|snowing|snowy|hot|cold|warm|sunny|windy|cloudy|freezing|stormy|foggy)\b|\bhow (?:hot|cold|warm|windy) is it\b|\bdo i need (?:an umbrella|a jacket|a coat)\b/i;
+  // Questions about weather as a subject ("how does weather work") are
+  // looked up on the web instead.
+  var WEATHER_SUBJECT = /\b(how does|how do|how is .* (made|measured|predicted)|why|what causes|what is (a )?(weather|forecast|temperature)$|channel|station|balloon|vane|history|meaning|definition)\b/i;
+  var WEATHER_TAIL = /[\s,]+(?:today|tomorrow|tonight|now|right now|currently|at the moment|outside|please|like|this (?:morning|afternoon|evening|week|weekend)|(?:for |over )?(?:the |this |next )(?:week|weekend|day|next few days))$/i;
+  var WEATHER_FILLER = {};
+  ('weather forecast temperature temp the a an of for in at on is it be will going gonna to what what\'s whats how ' +
+   'like today today\'s todays tomorrow tonight now right outside open show get give tell check me us my here ' +
+   'location current currently please rain raining rainy snow snowing snowy hot cold warm sunny windy cloudy ' +
+   'freezing stormy foggy do i need umbrella jacket coat and up look search find see there ' +
+   'can could would you u hey hi ok okay so just also know want')
+    .split(' ').forEach(function (word) { WEATHER_FILLER[word] = true; });
+  var US_STATES = { al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california', co: 'colorado',
+    ct: 'connecticut', de: 'delaware', fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois',
+    'in': 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky', la: 'louisiana', me: 'maine', md: 'maryland',
+    ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', mo: 'missouri', mt: 'montana',
+    ne: 'nebraska', nv: 'nevada', nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york',
+    nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon', pa: 'pennsylvania',
+    ri: 'rhode island', sc: 'south carolina', sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah',
+    vt: 'vermont', va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
+    dc: 'district of columbia' };
+  var SKY = { 0: 'clear sky', 1: 'mostly clear', 2: 'partly cloudy', 3: 'cloudy', 45: 'fog', 48: 'freezing fog',
+    51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 56: 'freezing drizzle', 57: 'freezing drizzle',
+    61: 'light rain', 63: 'rain', 65: 'heavy rain', 66: 'freezing rain', 67: 'freezing rain',
+    71: 'light snow', 73: 'snow', 75: 'heavy snow', 77: 'snow grains', 80: 'light showers', 81: 'showers',
+    82: 'heavy showers', 85: 'snow showers', 86: 'heavy snow showers', 95: 'thunderstorms',
+    96: 'thunderstorms with hail', 99: 'thunderstorms with hail' };
+
+  function savedPlace() {
+    try {
+      var place = JSON.parse(localStorage.getItem(PLACE_KEY));
+      if (place && typeof place.label === 'string' &&
+          typeof place.latitude === 'number' && typeof place.longitude === 'number') return place;
+    } catch (error) { /* nothing saved, or storage is off */ }
+    return null;
+  }
+
+  function savePlace(place) {
+    try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch (error) { /* storage is off */ }
+  }
+
+  // Picks the place name out of a weather message: "what's the weather like
+  // in New York tomorrow" is "New York". '' means no place was named.
+  function weatherPlace(message) {
+    var text = message.replace(/’/g, "'").replace(/\s+/g, ' ').trim().replace(/[?!.\s]+$/, '');
+    var shorter;
+    do {
+      shorter = text;
+      text = text.replace(WEATHER_TAIL, '').replace(/[?!.,\s]+$/, '');
+    } while (text !== shorter);
+    var named = text.match(/\b(?:in|at|near|around)\s+(.+)$/i) || text.match(/\bfor\s+(.+)$/i);
+    var place = named ? named[1] : text;
+    var words = place.split(' ');
+    function isFiller(word) {
+      return WEATHER_FILLER[word.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9']+$/g, '')];
+    }
+    if (named) {
+      // Keep the middle of a named place whole ("Isle of Man").
+      while (words.length && isFiller(words[0]) && words[0].toLowerCase() !== 'the') words.shift();
+      if (words.every(isFiller)) words = [];
+    } else {
+      words = words.filter(function (word) { return !isFiller(word); });
+    }
+    return words.join(' ').replace(/^[,\s]+|[?!.,\s]+$/g, '');
+  }
+
+  // Returns { place } for a weather request, where '' means no place was
+  // named, or null when the message isn't asking for the weather.
+  function weatherRequest(message) {
+    if (!WEATHER_WORDS.test(message) && !WEATHER_ASK.test(message)) return null;
+    if (WEATHER_SUBJECT.test(message.replace(/[?!.\s]+$/, ''))) return null;
+    return { place: weatherPlace(message) };
+  }
+
+  // Finds a place by name. Resolves to null when nothing matches; rejects
+  // when the service can't be reached.
+  function findPlace(place) {
+    var parts = place.split(',');
+    var name = parts[0].trim();
+    var hint = parts.slice(1).join(' ').trim().toLowerCase();
+    function lookup(text) {
+      return fetchJson('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(text) +
+                       '&count=10&language=en&format=json').then(function (data) {
+        return data && Array.isArray(data.results) ? data.results : [];
+      });
+    }
+    function pick(results, wanted) {
+      if (!results.length) return null;
+      wanted = US_STATES[wanted] || wanted;
+      var best = results[0];
+      if (wanted) {
+        results.some(function (result) {
+          var match = [result.admin1, result.country, result.country_code].some(function (value) {
+            return String(value || '').toLowerCase() === wanted;
+          });
+          if (match) best = result;
+          return match;
+        });
+      }
+      if (typeof best.latitude !== 'number' || typeof best.longitude !== 'number') return null;
+      var label = [];
+      [best.name, best.admin1, best.country].forEach(function (part) {
+        if (part && label.indexOf(part) === -1) label.push(part);
+      });
+      return { name: String(best.name || name), label: label.join(', '),
+               latitude: best.latitude, longitude: best.longitude };
+    }
+    return lookup(name).then(function (results) {
+      var words = name.split(' ');
+      if (results.length || hint || words.length < 2) return pick(results, hint);
+      // "Portland Oregon": try the last word as the state or country.
+      var last = words.pop().toLowerCase();
+      return lookup(words.join(' ')).then(function (again) { return pick(again, last); });
+    });
+  }
+
+  function degrees(value) {
+    return Math.round(value) + '°F';
+  }
+
+  function sky(code) {
+    return SKY[code] || 'mixed weather';
+  }
+
+  function dayLine(name, daily, index) {
+    var code = daily.weather_code[index];
+    var line = name + ': ' + sky(code) + ', high ' + degrees(daily.temperature_2m_max[index]) +
+               ', low ' + degrees(daily.temperature_2m_min[index]);
+    var chance = daily.precipitation_probability_max && daily.precipitation_probability_max[index];
+    if (typeof chance === 'number') {
+      var snowy = (code >= 71 && code <= 77) || code === 85 || code === 86;
+      line += ', ' + Math.round(chance) + '% chance of ' + (snowy ? 'snow' : 'rain');
+    }
+    return line + '.';
+  }
+
+  function weatherReply(place) {
+    var weatherHome = { title: 'Open the weather', url: 'https://weather.com/', snippet: 'Opens weather.com in a new tab.' };
+    var finding = place ? findPlace(place) : Promise.resolve(savedPlace());
+    return finding.then(function (spot) {
+      if (!spot) {
+        return {
+          role: 'agent',
+          text: place
+            ? 'I couldn\'t find a place called "' + shorten(place, 60) + '". Try a city name, like "weather in Seattle".'
+            : 'Which place? Tell me a city, like "Seattle".',
+          items: [weatherHome]
+        };
+      }
+      return fetchJson('https://api.open-meteo.com/v1/forecast?latitude=' + spot.latitude +
+                       '&longitude=' + spot.longitude +
+                       '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
+                       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+                       '&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=2')
+        .then(function (data) {
+          var now = data.current;
+          var daily = data.daily;
+          var celsius = Math.round((now.temperature_2m - 32) * 5 / 9);
+          savePlace({ name: spot.name, label: spot.label, latitude: spot.latitude, longitude: spot.longitude });
+          return {
+            role: 'agent',
+            text: 'Weather in ' + spot.label + ':',
+            detail: 'Right now: ' + degrees(now.temperature_2m) + ' (' + celsius + '°C), ' + sky(now.weather_code) +
+                    '. Feels like ' + degrees(now.apparent_temperature) +
+                    '. Wind ' + Math.round(now.wind_speed_10m) + ' mph.',
+            lines: [dayLine('Today', daily, 0), dayLine('Tomorrow', daily, 1)],
+            items: [{
+              title: 'See the full forecast for ' + (spot.name || spot.label),
+              url: 'https://weather.com/weather/today/l/' + spot.latitude.toFixed(2) + ',' + spot.longitude.toFixed(2),
+              snippet: 'Opens weather.com in a new tab.'
+            }]
+          };
+        });
+    }).catch(function () {
+      return {
+        role: 'agent',
+        text: "I couldn't reach the weather. Check the internet connection and try again.",
+        items: [weatherHome]
+      };
+    });
+  }
+
+  // Gives up after a few seconds so one slow service can't hold up the reply.
+  function fetchJson(url) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 6000);
+    return fetch(url, { signal: controller.signal }).then(function (response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.json();
+    }).finally(function () { clearTimeout(timer); });
+  }
+
+  // Looks the query up in two free services that need no account:
+  // DuckDuckGo's quick answers and Wikipedia's search. A link to the full
+  // web results is always added at the end.
+  function searchWeb(query) {
+    var q = encodeURIComponent(query);
+    var moreLink = {
+      title: 'See all web results for "' + shorten(query, 60) + '"',
+      url: 'https://duckduckgo.com/?q=' + q
+    };
+    return Promise.allSettled([
+      fetchJson('https://api.duckduckgo.com/?q=' + q + '&format=json&no_html=1&skip_disambig=1'),
+      fetchJson('https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + q +
+                '&srlimit=4&format=json&origin=*')
+    ]).then(function (out) {
+      if (out[0].status === 'rejected' && out[1].status === 'rejected') {
+        return {
+          role: 'agent',
+          text: "I couldn't reach the web. Check the internet connection and try again.",
+          items: [moreLink]
+        };
+      }
+
+      var text = '';
+      var items = [];
+      var seen = {};
+      function add(item) {
+        var url = safeUrl(item.url);
+        if (!url) return;
+        // Treat "www.site.com/" and "site.com" as the same page.
+        var key = url.toLowerCase().replace(/^https:\/\/(www\.)?/, '').replace(/\/+$/, '');
+        if (seen[key]) return;
+        seen[key] = true;
+        items.push(item);
+      }
+
+      var site = query.match(SITE);
+      if (site) {
+        add({
+          title: 'Open ' + site[2].toLowerCase(),
+          url: 'https://' + site[2].toLowerCase() + (site[3] || ''),
+          snippet: 'Go straight to this website.'
+        });
+      }
+
+      var quick = out[0].status === 'fulfilled' ? out[0].value || {} : {};
+      if (typeof quick.Answer === 'string' && quick.Answer) {
+        text = shorten(quick.Answer, 420);
+      } else if (quick.AbstractText) {
+        text = shorten(quick.AbstractText, 420);
+      }
+      if (quick.AbstractURL) {
+        add({
+          title: (quick.Heading || 'Read more') + (quick.AbstractSource ? ' (' + quick.AbstractSource + ')' : ''),
+          url: quick.AbstractURL
+        });
+      }
+      (Array.isArray(quick.Results) ? quick.Results : []).slice(0, 2).forEach(function (result) {
+        add({ title: result.Text || 'Official site', url: result.FirstURL });
+      });
+
+      var wiki = out[1].status === 'fulfilled' ? out[1].value || {} : {};
+      var pages = wiki.query && Array.isArray(wiki.query.search) ? wiki.query.search : [];
+      pages.forEach(function (page) {
+        add({
+          title: page.title,
+          url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(String(page.title).replace(/ /g, '_')),
+          snippet: shorten(plainText(page.snippet), 180).replace(/[\s.…]*$/, '…')
+        });
+      });
+
+      var label = '"' + shorten(query, 60) + '"';
+      var found = text || items.length;
+      items.push(moreLink);
+      return {
+        role: 'agent',
+        text: found
+          ? "Here's what I found about " + label + ':'
+          : "I couldn't find anything about " + label + '. Try the full web results:',
+        detail: text,
+        items: items
+      };
+    });
+  }
+
+  function addMessage(chat, message) {
+    chat.messages = (chat.messages || []).concat(message).slice(-MAX_MESSAGES);
+    saveChats();
+  }
+
+  document.getElementById('chat-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var query = chatInput.value.trim();
+    var chat = activeChat;
+    if (!query || !chat || searching) return;
+
+    var question = { role: 'user', text: query };
+    addMessage(chat, question);
+    renderMessage(question);
+    chatInput.value = '';
+
+    searching = true;
+    chatSend.disabled = true;
+
+    // The reply comes in steps: "Thinking…", then "Searching for …",
+    // then the answer. Only the key words of the message are searched.
+    var pending = renderMessage({ role: 'agent', text: 'Thinking…' });
+    pending.classList.add('pending');
+    var chatReply = smallTalk(query);
+    var shop = chatReply ? null : storeRequest(query);
+    var news = (chatReply || shop) ? null : newsRequest(query);
+    var game = (chatReply || shop || news) ? null : gameRequest(query, askedGameIn === chat.id);
+    askedGameIn = (game && !game.kind) ? chat.id : null;
+    var weather = (chatReply || shop || news || game) ? null : weatherRequest(query);
+    // After "Which place?", the next message is the answer: just a city.
+    if (!weather && !chatReply && !shop && !news && !game && askedPlaceIn === chat.id) {
+      weather = { place: weatherPlace(extractTopic(query)) };
+    }
+    askedPlaceIn = (weather && !weather.place && !savedPlace()) ? chat.id : null;
+    // Plain talk gets a reply instead of a web search.
+    if (!chatReply && !shop && !news && !game && !weather) chatReply = justChatting(query);
+    var topic = (chatReply || shop || news || game || weather) ? '' : extractTopic(query);
+
+    wait(900).then(function () {
+      if (chatReply) return { role: 'agent', text: chatReply };
+      if (game) {
+        if (!game.kind) return gameMenuReply(game);
+        // Building takes a few steps, so it's clear something is being made.
+        pending.firstChild.textContent = 'Planning your ' + shorten(game.guess ? game.wanted + ' game' : game.label, 60) + '…';
+        return wait(1200).then(function () {
+          pending.firstChild.textContent = 'Building it…';
+          return wait(1600);
+        }).then(function () {
+          pending.firstChild.textContent = 'Testing it…';
+          return wait(1000);
+        }).then(function () { return gameReply(game); });
+      }
+      if (weather) {
+        var where = weather.place || (savedPlace() || {}).name;
+        pending.firstChild.textContent = where
+          ? 'Checking the weather in "' + shorten(where, 60) + '"…'
+          : 'Checking the weather…';
+        return Promise.all([weatherReply(weather.place), wait(700)]).then(function (done) { return done[0]; });
+      }
+      if (news) {
+        pending.firstChild.textContent = news.topic
+          ? 'Searching the news for "' + shorten(news.topic, 60) + '"…'
+          : "Searching today's news…";
+        return Promise.all([newsReply(news.topic), wait(700)]).then(function (done) { return done[0]; });
+      }
+      if (shop) {
+        pending.firstChild.textContent = shop.topic
+          ? 'Searching ' + shop.store.name + ' for "' + shorten(shop.topic, 60) + '"…'
+          : 'Opening ' + shop.store.name + '…';
+        return wait(700).then(function () { return storeReply(shop.store, shop.topic); });
+      }
+      pending.firstChild.textContent = 'Searching for "' + shorten(topic, 60) + '"…';
+      return Promise.all([searchWeb(topic), wait(700)]).then(function (done) { return done[0]; });
+    }).catch(function () {
+      return { role: 'agent', text: 'Something went wrong with that search. Please try again.' };
+    }).then(function (reply) {
+      searching = false;
+      chatSend.disabled = false;
+      addMessage(chat, reply);
+      if (activeChat === chat && pending.parentNode === messagesBox) {
+        messagesBox.removeChild(pending);
+        renderMessage(reply);
+        chatInput.focus();
+      }
+    });
+  });
+
+  function renderChats() {
+    chatList.textContent = '';
+    var focusAfter = null;
+    function makeButton(className, label, onClick) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      button.addEventListener('click', onClick);
+      return button;
+    }
+    chats.forEach(function (chat) {
+      var item = document.createElement('li');
+      item.className = 'chat-row';
+      if (confirmingId === chat.id) {
+        // Deleting takes a second click, so a chat can't be lost by accident.
+        var question = document.createElement('span');
+        question.className = 'chat-confirm';
+        question.textContent = 'Delete ' + chat.name + '?';
+        item.appendChild(question);
+        item.appendChild(makeButton('chat-danger', 'Delete', function () {
+          chats = chats.filter(function (other) { return other !== chat; });
+          confirmingId = null;
+          saveChats();
+          renderChats();
+        }));
+        focusAfter = makeButton('chat-delete', 'Cancel', function () {
+          confirmingId = null;
+          renderChats();
+        });
+        item.appendChild(focusAfter);
+      } else if (renamingId === chat.id) {
+        // Type a new name, then press Return or Save. Escape cancels.
+        var form = document.createElement('form');
+        form.className = 'chat-rename';
+        var nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.maxLength = MAX_NAME;
+        nameInput.value = chat.name;
+        nameInput.setAttribute('aria-label', 'New name for ' + chat.name);
+        nameInput.setAttribute('autocomplete', 'off');
+        function stopRenaming() {
+          renamingId = null;
+          renderChats();
+          var rows = chatList.querySelectorAll('.chat-row');
+          var again = rows[chats.indexOf(chat)];
+          if (again) again.querySelector('.chat-plain').focus();
+        }
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          // An empty name keeps the old one.
+          var name = nameInput.value.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
+          if (name && name !== chat.name) {
+            chat.name = name;
+            saveChats();
+          }
+          stopRenaming();
+        });
+        nameInput.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') stopRenaming();
+        });
+        form.appendChild(nameInput);
+        var save = makeButton('chat-save', 'Save', function () {});
+        save.type = 'submit';
+        form.appendChild(save);
+        form.appendChild(makeButton('chat-delete chat-plain', 'Cancel', stopRenaming));
+        item.appendChild(form);
+        focusAfter = nameInput;
+      } else {
+        item.appendChild(makeButton('chat-item', chat.name, function () { openChat(chat); }));
+        var rename = makeButton('chat-delete chat-plain', 'Rename', function () {
+          renamingId = chat.id;
+          confirmingId = null;
+          renderChats();
+        });
+        rename.setAttribute('aria-label', 'Rename ' + chat.name);
+        item.appendChild(rename);
+        var remove = makeButton('chat-delete', 'Delete', function () {
+          confirmingId = chat.id;
+          renamingId = null;
+          renderChats();
+        });
+        remove.setAttribute('aria-label', 'Delete ' + chat.name);
+        item.appendChild(remove);
+      }
+      chatList.appendChild(item);
+    });
+    chatEmpty.hidden = chats.length > 0;
+    if (focusAfter) {
+      focusAfter.focus();
+      if (focusAfter.select) focusAfter.select();
+    }
+  }
+
+  function finishLogin(email) {
+    document.getElementById('done-email').textContent = email;
+    chats = loadChats();
+    renderChats();
+    show('chats');
+  }
+
+  document.getElementById('make-chat').addEventListener('click', function () {
+    var number = chats.reduce(function (max, chat) { return Math.max(max, chat.id); }, 0) + 1;
+    var chat = { id: number, name: 'Chat ' + number };
+    chats.push(chat);
+    saveChats();
+    renderChats();
+    openChat(chat);
+  });
+
+  document.getElementById('go-login').addEventListener('click', function () {
+    show('email');
+  });
+
+  document.getElementById('email-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var value = emailInput.value.trim();
+    if (!value) {
+      setError(emailInput, emailError, 'Enter your Gmail address.');
+      emailInput.focus();
+      return;
+    }
+    if (!GMAIL.test(value)) {
+      setError(emailInput, emailError, 'That needs to be a Gmail address, like name@gmail.com.');
+      emailInput.focus();
+      return;
+    }
+    setError(emailInput, emailError, '');
+    currentEmail = value.toLowerCase();
+    document.getElementById('code-email').textContent = currentEmail;
+    codeInput.value = '';
+    setError(codeInput, codeError, '');
+    show('code');
+  });
+
+  codeInput.addEventListener('input', function () {
+    codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+    if (codeError.textContent) setError(codeInput, codeError, '');
+  });
+
+  emailInput.addEventListener('input', function () {
+    if (emailError.textContent) setError(emailInput, emailError, '');
+  });
+
+  document.getElementById('code-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    // No real code is sent or checked yet: any 6 digits are accepted
+    // until the email verification step is built.
+    if (codeInput.value.length !== 6) {
+      setError(codeInput, codeError, 'The code is 6 digits.');
+      codeInput.focus();
+      return;
+    }
+    remember(currentEmail);
+    finishLogin(currentEmail);
+  });
+
+  document.querySelectorAll('[data-back]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      show(button.getAttribute('data-back'));
+    });
+  });
+
+  function logOut() {
+    forget();
+    currentEmail = '';
+    chats = [];
+    activeChat = null;
+    confirmingId = null;
+    renamingId = null;
+    emailInput.value = '';
+    codeInput.value = '';
+    show('home');
+  }
+  document.getElementById('logout').addEventListener('click', logOut);
+
+  // Opening the page with "#logout" on the end of the address starts it
+  // signed out, on the main menu. Saved chats are kept for the next login.
+  function logOutIfAsked() {
+    if (location.hash !== '#logout') return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    logOut();
+  }
+  window.addEventListener('hashchange', logOutIfAsked);
+  logOutIfAsked();
+
+  var saved = recall();
+  if (saved) {
+    currentEmail = saved;
+    finishLogin(saved);
+  }
+})();
+</script>
+</body>
+</html>
