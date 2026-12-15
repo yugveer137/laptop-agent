@@ -662,7 +662,7 @@
     if (message.game && GAME_BUILDERS[message.game]) {
       var game = document.createElement('div');
       game.className = 'game';
-      GAME_BUILDERS[message.game](game, cleanSkin(message.skin));
+      GAME_BUILDERS[message.game](game, cleanSkin(message.skin), SCENES[message.scene] ? message.scene : '');
       bubble.appendChild(game);
     }
     (message.items || []).forEach(function (item) {
@@ -1638,7 +1638,7 @@
 
   // Shared frame for the action games: a canvas, a Start button, the keys,
   // the mouse and on-screen buttons. Each game supplies start, step and draw.
-  function buildArcade(box, game, skin) {
+  function buildArcade(box, game, skin, scene) {
     var W = 240;
     var H = game.height;
     var status = gameStatus(game.hint);
@@ -1656,7 +1656,7 @@
                     danger: themeColor('--error'), muted: themeColor('--muted'), line: themeColor('--line') };
       pen.fillStyle = paint.bg;
       pen.fillRect(0, 0, W, H);
-      game.draw(pen, state, paint, skin);
+      game.draw(pen, state, paint, skin, scene);
     }
     function frame() {
       // Stop quietly once the chat this game was in is closed.
@@ -1765,12 +1765,131 @@
     pen.restore();
   }
 
-  function drawCar(pen, x, y, body, glass) {
+  function roundBox(pen, x, y, w, h, r) {
+    pen.beginPath();
+    pen.moveTo(x + r, y);
+    pen.lineTo(x + w - r, y);
+    pen.quadraticCurveTo(x + w, y, x + w, y + r);
+    pen.lineTo(x + w, y + h - r);
+    pen.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    pen.lineTo(x + r, y + h);
+    pen.quadraticCurveTo(x, y + h, x, y + h - r);
+    pen.lineTo(x, y + r);
+    pen.quadraticCurveTo(x, y, x + r, y);
+    pen.closePath();
+    pen.fill();
+  }
+
+  // A car seen from above, driving up the screen.
+  function drawCar(pen, x, y, body) {
+    pen.fillStyle = '#15171a';
+    [[-2, 5], [26, 5], [-2, 26], [26, 26]].forEach(function (wheel) {
+      pen.fillRect(x + wheel[0], y + wheel[1], 4, 9);
+    });
     pen.fillStyle = body;
-    pen.fillRect(x, y, 28, 40);
-    pen.fillStyle = glass;
-    pen.fillRect(x + 4, y + 8, 20, 8);
-    pen.fillRect(x + 4, y + 27, 20, 5);
+    roundBox(pen, x, y, 28, 40, 6);
+    pen.fillStyle = '#1b2430';
+    roundBox(pen, x + 4, y + 8, 20, 8, 2);
+    roundBox(pen, x + 5, y + 27, 18, 5, 2);
+    pen.fillStyle = '#fff3b0';
+    pen.fillRect(x + 3, y + 1, 6, 3);
+    pen.fillRect(x + 19, y + 1, 6, 3);
+    pen.fillStyle = '#ff5a4d';
+    pen.fillRect(x + 3, y + 36, 6, 3);
+    pen.fillRect(x + 19, y + 36, 6, 3);
+  }
+
+  // What is beside the road. Each scene has a ground colour, a road colour
+  // and a way to draw one roadside thing in a 30-wide strip.
+  var CAR_COLORS = ['#d9483b', '#e0a030', '#3f7fd0', '#9a5fd0'];
+  var ROAD_SIDE = 30;
+  var ROAD_LANE = 60;
+  var SCENES = {
+    city: { ground: '#7b8088', road: '#3a3d42', thing: function (pen, x, y, k) {
+      pen.fillStyle = ['#b5523d', '#4f6d8f', '#b08f52', '#74588a'][k % 4];
+      pen.fillRect(x + 4, y, 22, 44);
+      pen.fillStyle = '#ffe9a6';
+      for (var row = 0; row < 4; row++) {
+        pen.fillRect(x + 8, y + 5 + row * 10, 5, 5);
+        pen.fillRect(x + 17, y + 5 + row * 10, 5, 5);
+      }
+    } },
+    night: { ground: '#171a21', road: '#22252b', thing: function (pen, x, y, k) {
+      pen.fillStyle = '#2c313c';
+      pen.fillRect(x + 4, y, 22, 44);
+      pen.fillStyle = '#ffd84d';
+      for (var row = 0; row < 4; row++) {
+        if ((row + k) % 3) pen.fillRect(x + 8, y + 5 + row * 10, 5, 5);
+        if ((row + k) % 2) pen.fillRect(x + 17, y + 5 + row * 10, 5, 5);
+      }
+    } },
+    forest: { ground: '#3f7d4a', road: '#3a3d42', thing: function (pen, x, y, k) {
+      pen.fillStyle = '#2a5c34';
+      pen.beginPath();
+      pen.arc(x + 15 + (k % 2 ? 3 : -3), y + 20, 11, 0, Math.PI * 2);
+      pen.fill();
+      pen.fillStyle = '#4c9a5a';
+      pen.beginPath();
+      pen.arc(x + 12 + (k % 2 ? 3 : -3), y + 17, 5, 0, Math.PI * 2);
+      pen.fill();
+    } },
+    desert: { ground: '#d9b56c', road: '#4a4640', thing: function (pen, x, y, k) {
+      if (k % 2) {
+        pen.fillStyle = '#a98a55';
+        pen.beginPath();
+        pen.arc(x + 15, y + 24, 6, 0, Math.PI * 2);
+        pen.fill();
+        return;
+      }
+      pen.fillStyle = '#4d8a4a';
+      roundBox(pen, x + 12, y + 8, 6, 28, 3);
+      roundBox(pen, x + 5, y + 16, 6, 12, 3);
+      roundBox(pen, x + 19, y + 12, 6, 12, 3);
+      pen.fillRect(x + 8, y + 24, 6, 4);
+      pen.fillRect(x + 16, y + 20, 6, 4);
+    } },
+    snow: { ground: '#e6edf2', road: '#4b5058', thing: function (pen, x, y) {
+      pen.fillStyle = '#2f5d46';
+      pen.beginPath();
+      pen.moveTo(x + 15, y + 6);
+      pen.lineTo(x + 26, y + 36);
+      pen.lineTo(x + 4, y + 36);
+      pen.closePath();
+      pen.fill();
+      pen.fillStyle = '#ffffff';
+      pen.beginPath();
+      pen.moveTo(x + 15, y + 6);
+      pen.lineTo(x + 20, y + 19);
+      pen.lineTo(x + 10, y + 19);
+      pen.closePath();
+      pen.fill();
+    } },
+    beach: { ground: '#e6d3a1', road: '#3a3d42', thing: function (pen, x, y, k) {
+      pen.fillStyle = k % 2 ? '#3f8f4f' : '#e2574c';
+      pen.beginPath();
+      pen.arc(x + 15, y + 20, k % 2 ? 10 : 8, 0, Math.PI * 2);
+      pen.fill();
+      pen.fillStyle = k % 2 ? '#6cb873' : '#ffffff';
+      pen.beginPath();
+      pen.arc(x + 15, y + 20, 3, 0, Math.PI * 2);
+      pen.fill();
+    } }
+  };
+  // Words in a request that pick the scene. A plain race is in the forest.
+  var SCENE_WORDS = [
+    [/\b(night|midnight|dark)\b/i, 'night'],
+    [/\b(city|cities|town|street|streets|downtown|urban|highway|traffic)\b/i, 'city'],
+    [/\b(desert|sand|sandy|cactus|canyon)\b/i, 'desert'],
+    [/\b(snow|snowy|ice|icy|winter|mountains?)\b/i, 'snow'],
+    [/\b(beach|island|seaside|summer)\b/i, 'beach'],
+    [/\b(forest|jungle|woods|countryside|country|park)\b/i, 'forest']
+  ];
+
+  function sceneFor(message) {
+    for (var i = 0; i < SCENE_WORDS.length; i++) {
+      if (SCENE_WORDS[i][0].test(message)) return SCENE_WORDS[i][1];
+    }
+    return '';
   }
 
   var RACING = {
@@ -1780,18 +1899,21 @@
     over: 'Crash!',
     buttons: SIDE_BUTTONS,
     start: function () {
-      return { score: 0, lane: 1, cars: [], speed: 2.4, sinceCar: 0, road: 0 };
+      // Two cars are already on the road, so it looks like a race at once.
+      return { score: 0, lane: 1, speed: 2.4, sinceCar: 0, road: 0, far: 0,
+               cars: [{ lane: 0, y: 70, color: 0 }, { lane: 2, y: -40, color: 2 }] };
     },
     step: function (s, input) {
       if (input.move) s.lane += input.move;
-      else if (input.tapX != null) s.lane = Math.floor(input.tapX / 80);
+      else if (input.tapX != null) s.lane = Math.floor((input.tapX - ROAD_SIDE) / ROAD_LANE);
       s.lane = Math.max(0, Math.min(2, s.lane));
       s.road = (s.road + s.speed) % 40;
+      s.far = (s.far + s.speed) % 300;
       s.sinceCar += s.speed;
       // One car at a time, far enough apart that there is always a way past.
       if (s.sinceCar >= 120) {
         s.sinceCar = 0;
-        s.cars.push({ lane: Math.floor(Math.random() * 3), y: -44 });
+        s.cars.push({ lane: Math.floor(Math.random() * 3), y: -44, color: Math.floor(Math.random() * CAR_COLORS.length) });
       }
       var crashed = false;
       s.cars = s.cars.filter(function (car) {
@@ -1804,17 +1926,35 @@
       });
       return !crashed;
     },
-    draw: function (pen, s, paint, skin) {
-      pen.fillStyle = paint.line;
+    draw: function (pen, s, paint, skin, scene) {
+      var place = SCENES[scene] || SCENES.forest;
+      var roadWidth = ROAD_LANE * 3;
+      pen.fillStyle = place.ground;
+      pen.fillRect(0, 0, 240, 260);
+      // Things beside the road slide past, five on each side.
+      for (var k = 0; k < 5; k++) {
+        var y = ((k * 60 + s.far) % 300) - 45;
+        place.thing(pen, 0, y, k);
+        place.thing(pen, 240 - ROAD_SIDE, ((k * 60 + 30 + s.far) % 300) - 45, k + 2);
+      }
+      pen.fillStyle = place.road;
+      pen.fillRect(ROAD_SIDE, 0, roadWidth, 260);
+      pen.fillStyle = '#f2f2f2';
+      pen.fillRect(ROAD_SIDE + 2, 0, 2, 260);
+      pen.fillRect(ROAD_SIDE + roadWidth - 4, 0, 2, 260);
       for (var lane = 1; lane < 3; lane++) {
-        for (var y = s.road - 40; y < 260; y += 40) pen.fillRect(lane * 80 - 2, y, 4, 20);
+        for (var dash = s.road - 40; dash < 260; dash += 40) {
+          pen.fillRect(ROAD_SIDE + lane * ROAD_LANE - 2, dash, 3, 20);
+        }
       }
       s.cars.forEach(function (car) {
-        if (skin) stamp(pen, skin.bad, car.lane * 80 + 40, car.y + 20, 30, paint.text);
-        else drawCar(pen, car.lane * 80 + 26, car.y, paint.danger, paint.bg);
+        var left = ROAD_SIDE + car.lane * ROAD_LANE;
+        if (skin) stamp(pen, skin.bad, left + 30, car.y + 20, 30, paint.text);
+        else drawCar(pen, left + 16, car.y, CAR_COLORS[car.color % CAR_COLORS.length]);
       });
-      if (skin) stamp(pen, skin.hero, s.lane * 80 + 40, 226, 32, paint.text, false, TURNED.indexOf(skin.hero) !== -1);
-      else drawCar(pen, s.lane * 80 + 26, 206, paint.accent, paint.bg);
+      var mine = ROAD_SIDE + s.lane * ROAD_LANE;
+      if (skin) stamp(pen, skin.hero, mine + 30, 226, 32, paint.text, false, TURNED.indexOf(skin.hero) !== -1);
+      else drawCar(pen, mine + 16, 206, '#2fbf8f');
     }
   };
 
@@ -2011,7 +2151,7 @@
   };
 
   function arcadeBuilder(game) {
-    return function (box, skin) { buildArcade(box, game, skin); };
+    return function (box, skin, scene) { buildArcade(box, game, skin, scene); };
   }
 
   var GAME_KINDS = [
@@ -2019,7 +2159,7 @@
       how: "Press Start and steer with the arrow keys or the arrow buttons. Eat the red squares, and don't hit the walls or yourself." },
     { key: 'racing', name: 'Car racing', build: arcadeBuilder(RACING), arcade: true,
       words: /\bcars?\b|\brac(?:e|es|ing|er)\b|\bdriv(?:e|ing|er)\b|\btraffic\b|\broad\b/i,
-      how: 'Press Start and change lanes with the arrow keys, the arrow buttons or a click on a lane. Pass the red cars without crashing. It speeds up.' },
+      how: 'Press Start and change lanes with the arrow keys, the arrow buttons or a click on a lane. Pass the other cars without crashing. It speeds up.' },
     { key: 'shooter', name: 'Space shooter', build: arcadeBuilder(SHOOTER), arcade: true,
       words: /\bshoot(?:er|ing)?\b|\basteroids?\b|\blasers?\b|\bblast(?:er|ing)?\b/i,
       how: "Press Start and move the ship with the mouse or the arrow keys. It shoots by itself. Don't let a rock hit you or get past." },
@@ -2194,6 +2334,13 @@
     // A theme decides the kind when none was named, when the named kind is a
     // loose match like "ball", or when the pairing would copy a famous game.
     if (theme && (!kind || kind.weak || (theme.noJump && kind.key === 'jumper'))) kind = GAME_BY_KEY[theme.kind];
+    // A place on its own, like "a city game", is a race through that place.
+    var scene = sceneFor(message);
+    if (!kind && scene) kind = GAME_BY_KEY.racing;
+    if (kind && kind.key !== 'racing') scene = '';
+    // In a race the place is the scenery, so "snow racing" is a car in the
+    // snow and not a snowman. Only a vehicle keeps its own picture.
+    if (scene && theme && TURNED.indexOf(theme.hero) === -1) theme = null;
     if (!kind) {
       if (!plain) return { menu: true };
       // Nothing it knows was named, so it picks a game it can make.
@@ -2202,9 +2349,10 @@
       kind = GAME_BY_KEY[['catcher', 'dodger', 'jumper'][total % 3]];
       guess = true;
     }
-    var fits = phrase && phrase.length <= 40 && (kind.words.test(phrase) || (theme && theme.words.test(phrase)));
+    var fits = phrase && phrase.length <= 40 &&
+               (kind.words.test(phrase) || (theme && theme.words.test(phrase)) || (scene && sceneFor(phrase)));
     var skin = gameSkin(theme, kind);
-    return { kind: kind, skin: skin, guess: guess, wanted: plain,
+    return { kind: kind, skin: skin, scene: scene, guess: guess, wanted: plain,
              label: (fits ? phrase : skin ? skin.hero : kind.name) + ' game' };
   }
 
@@ -2228,6 +2376,7 @@
     var reply = { role: 'agent', text: "Here's your " + shorten(game.label, 60) + '!',
                   detail: gameHow(game.kind, game.skin), game: game.kind.key };
     if (game.skin) reply.skin = game.skin;
+    if (game.scene) reply.scene = game.scene;
     if (game.guess) {
       reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) +
                    '" game yet, so I made a small game I do know: ' + game.kind.name + '.';
@@ -2876,6 +3025,7 @@
         copy.game = message.game;
         var skin = cleanSkin(message.skin);
         if (skin) copy.skin = skin;
+        if (SCENES[message.scene]) copy.scene = message.scene;
       }
       messages.push(copy);
     });
