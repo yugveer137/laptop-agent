@@ -424,6 +424,17 @@
     padding: 0;
     background: var(--error);
   }
+  .game .game-line {
+    margin: 0 0 4px;
+    min-height: 26px;
+    font-size: 16px;
+  }
+  .game .game-facts {
+    margin: 10px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .game-shop .game-btn:disabled { opacity: 0.5; }
   .game-guess {
     display: flex;
     gap: 8px;
@@ -662,7 +673,8 @@
     if (message.game && GAME_BUILDERS[message.game]) {
       var game = document.createElement('div');
       game.className = 'game';
-      GAME_BUILDERS[message.game](game, cleanSkin(message.skin), SCENES[message.scene] ? message.scene : '');
+      GAME_BUILDERS[message.game](game, cleanSkin(message.skin), SCENES[message.scene] ? message.scene : '',
+                                  SHOPS[message.shop] ? message.shop : '');
       bubble.appendChild(game);
     }
     (message.items || []).forEach(function (item) {
@@ -1636,6 +1648,169 @@
     box.appendChild(row);
   }
 
+  // ---- Shop manager ----
+  // One small game about running a place for a day. Each row is: its key,
+  // its name, the words to listen for, who waits in line, its picture, the
+  // job you do by hand, what gets counted, and the two things you can buy.
+  var SHOP_LIST = [
+    ['carwash', 'car wash', 'car\\s*wash(?:es|ing)?|wash(?:es|ing)?|cars?', '🚗', '🧽', 'Wash a car', 'Cars washed', 'Hire a washer', 'Better soap'],
+    ['pizza', 'pizza shop', 'pizzas?|pizzerias?', '🧑', '🍕', 'Make a pizza', 'Pizzas sold', 'Hire a cook', 'Bigger oven'],
+    ['burger', 'burger shop', 'burgers?|hamburgers?|fries', '🧑', '🍔', 'Make a burger', 'Burgers sold', 'Hire a cook', 'Bigger grill'],
+    ['icecream', 'ice cream shop', 'ice\\s*cream', '🧑', '🍦', 'Scoop an ice cream', 'Ice creams sold', 'Hire a scooper', 'More flavors'],
+    ['lemonade', 'lemonade stand', 'lemonades?|lemons?|juices?|drinks?', '🧑', '🍋', 'Pour a lemonade', 'Cups sold', 'Hire a helper', 'Sweeter lemons'],
+    ['coffee', 'coffee shop', 'coffees?|cafes?|teas?', '🧑', '☕', 'Make a coffee', 'Cups sold', 'Hire a helper', 'Better beans'],
+    ['bakery', 'bakery', 'baker(?:y|ies|s)?|baking|cakes?|cupcakes?|bread|cookies?|donuts?|doughnuts?', '🧑', '🧁', 'Bake a cupcake', 'Cupcakes sold', 'Hire a baker', 'Bigger oven'],
+    ['candy', 'candy shop', 'cand(?:y|ies)|sweets|chocolates?', '🧑', '🍬', 'Sell some candy', 'Bags sold', 'Hire a helper', 'Bigger jars'],
+    ['pets', 'pet shop', 'pets?|dogs?|pupp(?:y|ies)|cats?|kitt(?:en|ens|y|ies)|animals?', '🐶', '🦴', 'Feed a pet', 'Pets fed', 'Hire a helper', 'Better pet food'],
+    ['toys', 'toy shop', 'toys?|tedd(?:y|ies)', '🧑', '🧸', 'Sell a toy', 'Toys sold', 'Hire a helper', 'Better toys'],
+    ['flowers', 'flower shop', 'flowers?|florists?|gardens?|plants?', '🧑', '🌸', 'Sell a flower', 'Flowers sold', 'Hire a helper', 'Bigger garden'],
+    ['restaurant', 'restaurant', 'restaurants?|diners?|food|cook(?:s|ing)?|chefs?|kitchens?', '🧑', '🍽️', 'Serve a meal', 'Meals served', 'Hire a cook', 'Bigger kitchen'],
+    ['shop', 'shop', 'shop(?:s|keepers?)?|stores?|business(?:es)?|stands?|markets?', '🧑', '🛍️', 'Serve a customer', 'Customers served', 'Hire a helper', 'Better shelves']
+  ].map(function (row) {
+    return { key: row[0], name: row[1], words: new RegExp('\\b(?:' + row[2] + ')\\b', 'i'), who: row[3],
+             icon: row[4], act: row[5], tally: row[6], hire: row[7], better: row[8] };
+  });
+  var SHOPS = {};
+  SHOP_LIST.forEach(function (shop) { SHOPS[shop.key] = shop; });
+
+  // The place a message is about. A place it doesn't know is a plain shop.
+  function shopFor(message) {
+    var found = SHOP_LIST.filter(function (shop) { return shop.words.test(message); })[0];
+    return found ? found.key : 'shop';
+  }
+
+  // The rules. Time moves in ticks, four a second, and a day is a minute.
+  var SHOP_TICK = 250;
+  var SHOP_DAY = 240;
+  var SHOP_LINE = 6;   // how many can wait before the next one gives up
+  var SHOP_MOST = 5;   // the most helpers, and the most upgrades
+  var SHOP_HAND = 3;   // ticks one job takes by hand
+  var SHOP_HELP = 6;   // ticks one job takes a helper
+
+  function shopStart() {
+    return { tick: 0, money: 0, line: 2, due: 0, busy: 0, work: 0, helpers: 0, level: 0,
+             served: 0, lost: 0, over: false };
+  }
+  function shopPay(s) { return 3 + s.level * 2; }
+  function shopHireCost(s) { return 15 + s.helpers * 10; }
+  function shopBetterCost(s) { return 20 + s.level * 15; }
+  function shopServe(s) {
+    s.line--;
+    s.served++;
+    s.money += shopPay(s);
+  }
+  // You start a job by hand. The customer stays in line until it's done.
+  function shopHand(s) {
+    if (s.over || s.busy > 0 || s.line === 0) return false;
+    s.busy = SHOP_HAND;
+    return true;
+  }
+  function shopHire(s) {
+    var cost = shopHireCost(s);
+    if (s.over || s.helpers >= SHOP_MOST || s.money < cost) return false;
+    s.money -= cost;
+    s.helpers++;
+    return true;
+  }
+  function shopBetter(s) {
+    var cost = shopBetterCost(s);
+    if (s.over || s.level >= SHOP_MOST || s.money < cost) return false;
+    s.money -= cost;
+    s.level++;
+    return true;
+  }
+  function shopTick(s) {
+    if (s.over) return;
+    s.tick++;
+    // The day gets busier: from about one customer a second to two.
+    s.due += (0.8 + 1.2 * s.tick / SHOP_DAY) * SHOP_TICK / 1000;
+    while (s.due >= 1) {
+      s.due--;
+      if (s.line < SHOP_LINE) s.line++;
+      else s.lost++;
+    }
+    if (s.busy > 0) {
+      s.busy--;
+      if (s.busy === 0) shopServe(s);
+    }
+    // Helpers take whoever you aren't already serving.
+    s.work = Math.min(s.work + s.helpers, SHOP_HELP * s.helpers);
+    while (s.work >= SHOP_HELP && s.line - (s.busy > 0 ? 1 : 0) > 0) {
+      s.work -= SHOP_HELP;
+      shopServe(s);
+    }
+    if (s.tick >= SHOP_DAY) s.over = true;
+  }
+
+  function buildShop(box, key) {
+    var shop = SHOPS[key] || SHOPS.shop;
+    box.classList.add('game-shop');
+    var status = gameStatus('Press Open to start the day.', true);
+    var line = el('p', 'game-line');
+    var facts = el('p', 'game-facts');
+    var s = shopStart();
+    var clock = null;
+
+    function put(node, text) {
+      if (node.textContent !== text) node.textContent = text;
+    }
+    function show() {
+      var open = !!clock;
+      if (open) {
+        put(status, 'Money: $' + s.money + '. Time left: ' + Math.ceil((SHOP_DAY - s.tick) * SHOP_TICK / 1000) + 's.');
+      }
+      var waiting = '';
+      for (var i = 0; i < s.line; i++) waiting += shop.who;
+      put(line, 'In line: ' + (waiting || 'nobody') + (s.line >= SHOP_LINE ? ' (full!)' : ''));
+      put(facts, 'Helpers: ' + s.helpers + '. Each one pays $' + shopPay(s) + '. ' + shop.tally + ': ' + s.served +
+                 '. Gave up waiting: ' + s.lost + '.');
+      put(serve, s.busy > 0 ? 'Working…' : shop.icon + ' ' + shop.act);
+      serve.disabled = !open || s.busy > 0 || s.line === 0;
+      put(hire, shop.hire + (s.helpers >= SHOP_MOST ? ' (full)' : ' ($' + shopHireCost(s) + ')'));
+      hire.disabled = !open || s.helpers >= SHOP_MOST || s.money < shopHireCost(s);
+      put(better, shop.better + (s.level >= SHOP_MOST ? ' (best)' : ' ($' + shopBetterCost(s) + ')'));
+      better.disabled = !open || s.level >= SHOP_MOST || s.money < shopBetterCost(s);
+    }
+    function close() {
+      clearInterval(clock);
+      clock = null;
+    }
+    var serve = gameButton('', function () { if (clock && shopHand(s)) show(); }, 'go');
+    var hire = gameButton('', function () { if (clock && shopHire(s)) show(); });
+    var better = gameButton('', function () { if (clock && shopBetter(s)) show(); });
+    var start = gameButton('Open', function () {
+      close();
+      s = shopStart();
+      start.textContent = 'Start over';
+      clock = setInterval(function () {
+        if (!box.isConnected) { close(); return; }
+        shopTick(s);
+        if (s.over) {
+          close();
+          put(status, 'Closed! You ended the day with $' + s.money + '.');
+          start.textContent = 'Open again';
+        }
+        show();
+      }, SHOP_TICK);
+      show();
+    });
+
+    var jobs = el('div', 'game-row');
+    jobs.appendChild(serve);
+    var buys = el('div', 'game-row');
+    buys.appendChild(hire);
+    buys.appendChild(better);
+    var row = el('div', 'game-row');
+    row.appendChild(start);
+    box.appendChild(status);
+    box.appendChild(line);
+    box.appendChild(jobs);
+    box.appendChild(buys);
+    box.appendChild(facts);
+    box.appendChild(row);
+    show();
+  }
+
   // Shared frame for the action games: a canvas, a Start button, the keys,
   // the mouse and on-screen buttons. Each game supplies start, step and draw.
   function buildArcade(box, game, skin, scene) {
@@ -2155,6 +2330,9 @@
   }
 
   var GAME_KINDS = [
+    { key: 'manager', name: 'Shop manager', build: function (box, skin, scene, shop) { buildShop(box, shop); },
+      words: /\bmanag(?:e|es|er|ers|ing|ement)\b|\btycoons?\b|\bshop(?:s|keepers?)?\b|\bstores?\b|\bbusiness(?:es)?\b|\bstands?\b|\bwash(?:es|ing)?\b|\bcafes?\b|\bbaker(?:y|ies)\b|\bpizzerias?\b|\brestaurants?\b|\bdiners?\b/i,
+      how: 'Press Open and serve everyone in line. Spend your money on helpers and upgrades to earn more.' },
     { key: 'snake', name: 'Snake', build: buildSnake, words: /\bsnake\b/i,
       how: "Press Start and steer with the arrow keys or the arrow buttons. Eat the red squares, and don't hit the walls or yourself." },
     { key: 'racing', name: 'Car racing', build: arcadeBuilder(RACING), arcade: true,
@@ -2265,17 +2443,36 @@
   // "How do you make a game" and "buy a game" are questions for the web.
   var GAME_NOT = /^(how|why|who|when|where|what|which)\b|\b(buy|order|price|cost|download|install|news|review|reviews)\b/i;
   var GAME_PHRASE = /\b(?:make|build|create|code|program|design|write|play)\s+(.{1,48}?)\s+games?\b/i;
-  var SIZE_WORDS = /^(?:me|us|a|an|the|some|my|own|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more)$/i;
+  var SIZE_WORDS = /^(?:me|us|a|an|the|some|my|own|him|her|them|brother|sister|friend|kid|kids|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more)$/i;
 
   // The words used for the game: "can you make me a small car racing game"
   // is "small car racing". Size words are dropped too when plain is set.
   function gamePhrase(message, plain) {
     var asked = message.match(GAME_PHRASE);
     if (!asked) return '';
-    var drop = plain ? SIZE_WORDS : /^(?:me|us|a|an|the|some|my|own)$/i;
+    var drop = plain ? SIZE_WORDS : /^(?:me|us|a|an|the|some|my|own|him|her|them|brother|sister|friend|kid|kids)$/i;
     var words = asked[1].trim().split(/\s+/);
     while (words.length && drop.test(words[0])) words.shift();
     return words.join(' ');
+  }
+
+  // Words that say nothing about which game it is.
+  var FILLER_WORDS = /^(?:me|us|a|an|the|some|my|own|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more|and|or|with|about|of|in|on|for|to|that|this|where|you|your|i|is|are|it|style|themed?|type|kind|sort|video|computer|online|arcade|super|awesome|amazing|great|best|epic|funny|silly|cute|basic|short|big|bigger|better|different|other|please|just|like|brother|brothers|sister|sisters|friend|friends|kid|kids|him|her|them|s)$/;
+
+  // The words in a request that the game being made doesn't cover, like
+  // "parking" in "car parking". Any of them means it is not the game asked for.
+  function strangeWords(plain, kind) {
+    var known;
+    if (kind.key === 'manager') {
+      known = [kind.words].concat(SHOP_LIST.map(function (shop) { return shop.words; }));
+    } else {
+      known = GAME_KINDS.map(function (other) { return other.words; });
+      if (kind.arcade) known = known.concat(THEMES.map(function (theme) { return theme.words; }));
+      if (kind.key === 'racing') known = known.concat(SCENE_WORDS.map(function (row) { return row[0]; }));
+    }
+    var rest = plain.toLowerCase().replace(/'/g, '');
+    known.forEach(function (words) { rest = rest.replace(new RegExp(words.source, 'gi'), ' '); });
+    return rest.split(/[^a-z0-9]+/).filter(function (word) { return word && !FILLER_WORDS.test(word); });
   }
 
   // The pictures a game is drawn with, or null to draw plain shapes.
@@ -2291,7 +2488,12 @@
       ? { hero: skin.hero, good: skin.good, bad: skin.bad } : null;
   }
 
-  function gameHow(kind, skin) {
+  function gameHow(kind, skin, shop) {
+    if (kind.key === 'manager') {
+      var place = SHOPS[shop] || SHOPS.shop;
+      return 'Press Open, then press "' + place.act + '" for each one in line. Spend your money on "' + place.hire +
+             '" and "' + place.better + '" to earn more. The day lasts one minute, and they leave when the line is full.';
+    }
     if (!skin) return kind.how;
     var move = 'Press Start and move ' + skin.hero + ' with the mouse or the arrow keys. ';
     if (kind.key === 'catcher') return move + 'Catch the ' + skin.good + '. The game ends when you drop three.';
@@ -2308,6 +2510,7 @@
   // Works out what game a message asks for. Returns null when it isn't a
   // game request, { real } when it names a famous game, { menu: true } when
   // no kind of game was named, and otherwise { kind, skin, label, guess }.
+  // guess means nothing it knows was named; near means only part of it was.
   // After "What small game do you want?", just the name is enough.
   function gameRequest(message, asked) {
     var kind = GAME_KINDS.filter(function (known) { return known.words.test(message); })[0] || null;
@@ -2349,11 +2552,15 @@
       kind = GAME_BY_KEY[['catcher', 'dodger', 'jumper'][total % 3]];
       guess = true;
     }
-    var fits = phrase && phrase.length <= 40 &&
+    var shop = kind.key === 'manager' ? shopFor(message) : '';
+    // Close but not the game asked for: "car parking" is not car racing.
+    var near = !guess && !!plain && strangeWords(plain, kind).length > 0;
+    var fits = !near && !shop && phrase && phrase.length <= 40 &&
                (kind.words.test(phrase) || (theme && theme.words.test(phrase)) || (scene && sceneFor(phrase)));
     var skin = gameSkin(theme, kind);
-    return { kind: kind, skin: skin, scene: scene, guess: guess, wanted: plain,
-             label: (fits ? phrase : skin ? skin.hero : kind.name) + ' game' };
+    var own = shop ? SHOPS[shop].name + ' manager' : skin ? skin.hero : kind.name;
+    return { kind: kind, skin: skin, scene: scene, shop: shop, guess: guess, near: near, wanted: plain,
+             label: (fits ? phrase : own) + ' game' };
   }
 
   function gameMenuReply(game) {
@@ -2374,9 +2581,15 @@
 
   function gameReply(game) {
     var reply = { role: 'agent', text: "Here's your " + shorten(game.label, 60) + '!',
-                  detail: gameHow(game.kind, game.skin), game: game.kind.key };
+                  detail: gameHow(game.kind, game.skin, game.shop), game: game.kind.key };
     if (game.skin) reply.skin = game.skin;
     if (game.scene) reply.scene = game.scene;
+    if (game.shop) reply.shop = game.shop;
+    if (game.near) {
+      var closest = shorten(game.label, 60);
+      reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) + '" game yet. The closest I can make is this ' +
+                   closest.charAt(0).toLowerCase() + closest.slice(1) + '.';
+    }
     if (game.guess) {
       reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) +
                    '" game yet, so I made a small game I do know: ' + game.kind.name + '.';
@@ -3026,6 +3239,7 @@
         var skin = cleanSkin(message.skin);
         if (skin) copy.skin = skin;
         if (SCENES[message.scene]) copy.scene = message.scene;
+        if (SHOPS[message.shop]) copy.shop = message.shop;
       }
       messages.push(copy);
     });
