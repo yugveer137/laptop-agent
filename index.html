@@ -566,8 +566,6 @@
   var confirmingId = null;
   var renamingId = null;
   var searching = false;
-  var askedPlaceIn = null;
-  var askedGameIn = null;
   var emailInput = document.getElementById('email');
   var emailError = document.getElementById('email-error');
   var codeInput = document.getElementById('code');
@@ -1664,6 +1662,7 @@
     ['pets', 'pet shop', 'pets?|dogs?|pupp(?:y|ies)|cats?|kitt(?:en|ens|y|ies)|animals?', '🐶', '🦴', 'Feed a pet', 'Pets fed', 'Hire a helper', 'Better pet food'],
     ['toys', 'toy shop', 'toys?|tedd(?:y|ies)', '🧑', '🧸', 'Sell a toy', 'Toys sold', 'Hire a helper', 'Better toys'],
     ['flowers', 'flower shop', 'flowers?|florists?|gardens?|plants?', '🧑', '🌸', 'Sell a flower', 'Flowers sold', 'Hire a helper', 'Bigger garden'],
+    ['hotel', 'hotel', 'hotels?|motels?|inns?', '🧳', '🛎️', 'Check in a guest', 'Guests checked in', 'Hire a clerk', 'Nicer rooms'],
     ['restaurant', 'restaurant', 'restaurants?|diners?|food|cook(?:s|ing)?|chefs?|kitchens?', '🧑', '🍽️', 'Serve a meal', 'Meals served', 'Hire a cook', 'Bigger kitchen'],
     ['shop', 'shop', 'shop(?:s|keepers?)?|stores?|business(?:es)?|stands?|markets?', '🧑', '🛍️', 'Serve a customer', 'Customers served', 'Hire a helper', 'Better shelves']
   ].map(function (row) {
@@ -2331,7 +2330,7 @@
 
   var GAME_KINDS = [
     { key: 'manager', name: 'Shop manager', build: function (box, skin, scene, shop) { buildShop(box, shop); },
-      words: /\bmanag(?:e|es|er|ers|ing|ement)\b|\btycoons?\b|\bshop(?:s|keepers?)?\b|\bstores?\b|\bbusiness(?:es)?\b|\bstands?\b|\bwash(?:es|ing)?\b|\bcafes?\b|\bbaker(?:y|ies)\b|\bpizzerias?\b|\brestaurants?\b|\bdiners?\b/i,
+      words: /\bmanag(?:e|es|er|ers|ing|ement)\b|\btycoons?\b|\bshop(?:s|keepers?)?\b|\bstores?\b|\bbusiness(?:es)?\b|\bstands?\b|\bwash(?:es|ing)?\b|\bcafes?\b|\bbaker(?:y|ies)\b|\bpizzerias?\b|\brestaurants?\b|\bdiners?\b|\bhotels?\b|\bmotels?\b/i,
       how: 'Press Open and serve everyone in line. Spend your money on helpers and upgrades to earn more.' },
     { key: 'snake', name: 'Snake', build: buildSnake, words: /\bsnake\b/i,
       how: "Press Start and steer with the arrow keys or the arrow buttons. Eat the red squares, and don't hit the walls or yourself." },
@@ -2443,6 +2442,10 @@
   // "How do you make a game" and "buy a game" are questions for the web.
   var GAME_NOT = /^(how|why|who|when|where|what|which)\b|\b(buy|order|price|cost|download|install|news|review|reviews)\b/i;
   var GAME_PHRASE = /\b(?:make|build|create|code|program|design|write|play)\s+(.{1,48}?)\s+games?\b/i;
+  // Just the name of a game it knows, like "hotel manager game", is a request.
+  var BARE_GAME = /^(?:(?:a|an|the)\s+)?(?:[\w'-]+\s+){1,3}games?[.!]*$/i;
+  // "Last football game" and "the cat won the game" are not requests.
+  var BARE_NOT = /^(search|find|look|google|show|tell|watch)\b|\b(won|lost|wins?|loses?|was|is|are|last|next|tonight|today|scores?|vs|this|that)\b/i;
   var SIZE_WORDS = /^(?:me|us|a|an|the|some|my|own|him|her|them|brother|sister|friend|kid|kids|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more)$/i;
 
   // The words used for the game: "can you make me a small car racing game"
@@ -2457,7 +2460,7 @@
   }
 
   // Words that say nothing about which game it is.
-  var FILLER_WORDS = /^(?:me|us|a|an|the|some|my|own|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more|and|or|with|about|of|in|on|for|to|that|this|where|you|your|i|is|are|it|style|themed?|type|kind|sort|video|computer|online|arcade|super|awesome|amazing|great|best|epic|funny|silly|cute|basic|short|big|bigger|better|different|other|please|just|like|brother|brothers|sister|sisters|friend|friends|kid|kids|him|her|them|s)$/;
+  var FILLER_WORDS = /^(?:me|us|a|an|the|some|my|own|small|little|simple|fun|cool|new|mini|quick|tiny|easy|good|nice|really|very|another|one|more|and|or|with|about|of|in|on|for|to|that|this|where|you|your|i|is|are|it|style|themed?|type|kind|sort|video|computer|online|arcade|super|awesome|amazing|great|best|epic|funny|silly|cute|basic|short|big|bigger|better|different|other|please|just|like|something|anything|brother|brothers|sister|sisters|friend|friends|kid|kids|him|her|them|s)$/;
 
   // The words in a request that the game being made doesn't cover, like
   // "parking" in "car parking". Any of them means it is not the game asked for.
@@ -2516,7 +2519,9 @@
     var kind = GAME_KINDS.filter(function (known) { return known.words.test(message); })[0] || null;
     var theme = THEMES.filter(function (known) { return known.words.test(message); })[0] || null;
     var real = message.match(REAL_GAMES);
-    var isGame = (asked && (kind || theme || real)) ||
+    var bare = (kind || theme) && BARE_GAME.test(message.trim()) && !BARE_NOT.test(message.trim()) &&
+               !GAME_NOT.test(message.trim());
+    var isGame = bare || (asked && (kind || theme || real || GAME_WORD.test(message))) ||
                  (real && /\b(make|build|create|code|program)\b/i.test(message) && !GAME_NOT.test(message.trim())) ||
                  (!GAME_NOT.test(message.trim()) &&
                   ((GAME_ASK.test(message) && GAME_WORD.test(message)) ||
@@ -2528,10 +2533,11 @@
 
     var phrase = gamePhrase(message, false);
     var plain = gamePhrase(message, true);
-    if (asked && !phrase) {
+    if ((asked || bare) && !phrase) {
       // The answer to "what game?" is the name on its own: "a cat game".
       phrase = plain = message.replace(/[?!.\s]+$/, '').replace(/\s+games?$/i, '').split(/\s+/)
         .filter(function (word, index, all) { return index > 0 || all.length === 1 || !SIZE_WORDS.test(word); }).join(' ');
+      if (/^(?:a|an|any|the|some|game|games)$/i.test(phrase)) phrase = plain = '';
     }
     var guess = false;
     // A theme decides the kind when none was named, when the named kind is a
@@ -2568,14 +2574,16 @@
       return {
         role: 'agent',
         text: "I can't copy real games like " + shorten(game.real, 30) + ', but I can make my own small games.',
-        detail: 'Tell me what kind, like "a jumping game", "a cat game" or "car racing".'
+        detail: 'Tell me what kind, like "a jumping game", "a cat game" or "car racing".',
+        asks: 'game'
       };
     }
     return {
       role: 'agent',
       text: 'What small game do you want? Say almost anything, like "a cat game", "a pizza game" or "car racing".',
       detail: 'I also know ' + GAME_KINDS.filter(function (kind) { return !kind.arcade; })
-        .map(function (kind) { return kind.name; }).join(', ') + '.'
+        .map(function (kind) { return kind.name; }).join(', ') + '.',
+      asks: 'game'
     };
   }
 
@@ -2743,13 +2751,15 @@
     var finding = place ? findPlace(place) : Promise.resolve(savedPlace());
     return finding.then(function (spot) {
       if (!spot) {
-        return {
+        var missing = {
           role: 'agent',
           text: place
             ? 'I couldn\'t find a place called "' + shorten(place, 60) + '". Try a city name, like "weather in Seattle".'
             : 'Which place? Tell me a city, like "Seattle".',
           items: [weatherHome]
         };
+        if (!place) missing.asks = 'place';
+        return missing;
       }
       return fetchJson('https://api.open-meteo.com/v1/forecast?latitude=' + spot.latitude +
                        '&longitude=' + spot.longitude +
@@ -2904,14 +2914,16 @@
     var chatReply = smallTalk(query);
     var shop = chatReply ? null : storeRequest(query);
     var news = (chatReply || shop) ? null : newsRequest(query);
-    var game = (chatReply || shop || news) ? null : gameRequest(query, askedGameIn === chat.id);
-    askedGameIn = (game && !game.kind) ? chat.id : null;
+    // What the reply just above asked for, if anything: "game" or "place".
+    // It is read from the saved chat, so it still works after a reload.
+    var above = chat.messages[chat.messages.length - 2];
+    var asked = above && above.role !== 'user' ? above.asks : '';
+    var game = (chatReply || shop || news) ? null : gameRequest(query, asked === 'game');
     var weather = (chatReply || shop || news || game) ? null : weatherRequest(query);
     // After "Which place?", the next message is the answer: just a city.
-    if (!weather && !chatReply && !shop && !news && !game && askedPlaceIn === chat.id) {
+    if (!weather && !chatReply && !shop && !news && !game && asked === 'place') {
       weather = { place: weatherPlace(extractTopic(query)) };
     }
-    askedPlaceIn = (weather && !weather.place && !savedPlace()) ? chat.id : null;
     // Plain talk gets a reply instead of a web search.
     if (!chatReply && !shop && !news && !game && !weather) chatReply = justChatting(query);
     var topic = (chatReply || shop || news || game || weather) ? '' : extractTopic(query);
@@ -3224,6 +3236,7 @@
       if (!message || typeof message !== 'object') return;
       var copy = { role: message.role === 'user' ? 'user' : 'agent', text: text(message.text, 2000) };
       if (message.detail) copy.detail = text(message.detail, 2000);
+      if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
       if (Array.isArray(message.lines)) {
         copy.lines = message.lines.slice(0, 10).map(function (line) { return text(line, 500); });
       }
