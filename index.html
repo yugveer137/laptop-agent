@@ -435,6 +435,23 @@
     color: var(--muted);
   }
   .game-shop .game-btn:disabled { opacity: 0.5; }
+  .game-frame {
+    display: block;
+    width: 100%;
+    height: 420px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #000;
+  }
+  .game-frame.big { height: 640px; }
+  .steps {
+    margin: 0 0 18px;
+    padding-left: 22px;
+    font-size: 15px;
+    text-align: left;
+  }
+  .steps li { margin-bottom: 8px; }
+  .steps a { color: var(--accent); }
   .game-guess {
     display: flex;
     gap: 8px;
@@ -523,9 +540,31 @@
     <button class="primary" id="make-chat" type="button">Make a chat</button>
     <p class="empty" id="chat-empty">No chats yet.</p>
     <ul class="chat-list" id="chat-list"></ul>
+    <button class="link" id="open-brain" type="button">Add a free AI brain</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
     <button class="link" id="logout" type="button">Log out</button>
+  </section>
+
+  <!-- The AI brain: a free Google key that lets it write new games. -->
+  <section class="screen" id="screen-brain" hidden>
+    <button class="link back" type="button" data-back="chats">&larr; All chats</button>
+    <h1 tabindex="-1">AI brain</h1>
+    <p class="lede" id="brain-state"></p>
+    <ol class="steps">
+      <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> and sign in with a Google account. It is free and needs no card.</li>
+      <li>Press &ldquo;Create API key&rdquo;, then copy the key.</li>
+      <li>Paste it here and press Save.</li>
+    </ol>
+    <form id="brain-form" novalidate>
+      <label for="brain-key">Your key</label>
+      <input id="brain-key" name="brain-key" type="password" autocomplete="off" autocapitalize="none"
+             spellcheck="false" aria-describedby="brain-error">
+      <p class="error" id="brain-error" role="alert"></p>
+      <button class="primary" id="brain-save" type="submit">Save</button>
+    </form>
+    <button class="link" id="brain-remove" type="button" hidden>Remove the key</button>
+    <p class="note">The key stays on this laptop. When you ask for a game, your request is sent to Google's Gemini AI, which writes the game. The free plan has a daily limit.</p>
   </section>
 
   <!-- 5. A chat. For now it can only search the web: there is no AI model behind it yet. -->
@@ -554,7 +593,8 @@
     code: document.getElementById('screen-code'),
     chats: document.getElementById('screen-chats'),
     chat: document.getElementById('screen-chat'),
-    'import': document.getElementById('screen-import')
+    'import': document.getElementById('screen-import'),
+    brain: document.getElementById('screen-brain')
   };
   var chatList = document.getElementById('chat-list');
   var chatEmpty = document.getElementById('chat-empty');
@@ -609,7 +649,29 @@
     } catch (e) { return []; }
   }
   function saveChats() {
-    try { localStorage.setItem(chatsKey(), JSON.stringify(chats)); } catch (e) {}
+    // Games written by the AI brain are big. When storage is full, the
+    // oldest ones are let go, one at a time, until the chats fit.
+    for (var tries = 0; tries < 200; tries++) {
+      try {
+        localStorage.setItem(chatsKey(), JSON.stringify(chats));
+        return;
+      } catch (e) {
+        if (!dropOldestCode()) return;
+      }
+    }
+  }
+  function dropOldestCode() {
+    for (var i = 0; i < chats.length; i++) {
+      var messages = chats[i].messages || [];
+      for (var j = 0; j < messages.length; j++) {
+        if (messages[j].code) {
+          delete messages[j].code;
+          messages[j].detail = 'This game was cleared to make room for newer ones.';
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function openChat(chat) {
@@ -650,7 +712,7 @@
     return cut.slice(0, Math.max(cut.lastIndexOf(' '), limit - 40)) + '…';
   }
 
-  function renderMessage(message) {
+  function renderMessage(message, fresh) {
     var bubble = document.createElement('div');
     bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'agent');
     if (message.text) {
@@ -674,6 +736,13 @@
       GAME_BUILDERS[message.game](game, cleanSkin(message.skin), SCENES[message.scene] ? message.scene : '',
                                   SHOPS[message.shop] ? message.shop : '');
       bubble.appendChild(game);
+    }
+    if (typeof message.code === 'string' && message.code) {
+      var made = document.createElement('div');
+      made.className = 'game';
+      // Only true counts: a list hands its own second value to this function.
+      buildMade(made, message.code, fresh === true);
+      bubble.appendChild(made);
     }
     (message.items || []).forEach(function (item) {
       var url = safeUrl(item.url);
@@ -2535,9 +2604,10 @@
     var plain = gamePhrase(message, true);
     if ((asked || bare) && !phrase) {
       // The answer to "what game?" is the name on its own: "a cat game".
-      phrase = plain = message.replace(/[?!.\s]+$/, '').replace(/\s+games?$/i, '').split(/\s+/)
-        .filter(function (word, index, all) { return index > 0 || all.length === 1 || !SIZE_WORDS.test(word); }).join(' ');
-      if (/^(?:a|an|any|the|some|game|games)$/i.test(phrase)) phrase = plain = '';
+      var named = message.replace(/[?!.\s]+$/, '').replace(/\s+games?$/i, '').split(/\s+/);
+      var lead = /^(?:make|build|create|code|program|design|write|play|start|open|give|want|need|have|i|can|could|you|please|lets|let's|game|games|any)$/i;
+      while (named.length && (SIZE_WORDS.test(named[0]) || lead.test(named[0]))) named.shift();
+      phrase = plain = named.join(' ');
     }
     var guess = false;
     // A theme decides the kind when none was named, when the named kind is a
@@ -2598,11 +2668,201 @@
       reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) + '" game yet. The closest I can make is this ' +
                    closest.charAt(0).toLowerCase() + closest.slice(1) + '.';
     }
+    if ((game.near || game.guess) && !brainKey()) {
+      reply.lines = ['To make any game you ask for, add the free AI brain on the chats page.'];
+    }
     if (game.guess) {
       reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) +
                    '" game yet, so I made a small game I do know: ' + game.kind.name + '.';
     }
     return reply;
+  }
+
+  // ---- AI brain ----
+  // With a free Google key, Gemini writes the game that was asked for. The
+  // key is kept on this laptop only and is sent to Google and nowhere else.
+  var BRAIN_KEY = 'laptopAgent.brainKey';
+  var BRAIN_MODELS = 'laptopAgent.brainModels';
+  var BRAIN_API = 'https://generativelanguage.googleapis.com/v1beta/';
+  // Models with a free plan, best first. The ones this key can use are
+  // looked up when the key is saved.
+  var BRAIN_WANTED = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.6-flash'];
+  var MAX_CODE = 80000;
+  var THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+  var GAME_BRIEF = [
+    'You write small games that run in a web browser.',
+    'Reply with one complete HTML document and nothing else: no explanation and no Markdown.',
+    'Rules:',
+    '- Everything is in the one file, with inline CSS and JavaScript. Use no images, sounds, fonts or data from other files or addresses. Draw with canvas, shapes or emoji.',
+    '- Only when the game is 3D, load three.js inside a <script type="module"> with: import * as THREE from \'' + THREE_URL + '\'; Load nothing else. Build 3D things from simple shapes with plain colours and lights.',
+    '- The game is shown in a frame about 640 pixels wide and 420 tall, which may be smaller. Fill the window, follow resizes, and never show scrollbars. Use a dark background.',
+    '- It must work with the keyboard and also with the mouse or touch. Start on a click, because the frame needs a click before keys work. Show the controls on the start screen.',
+    '- Include a start screen, a score or goal, a clear win or lose state, and a way to play again.',
+    '- Do not use localStorage, cookies, alert, prompt, confirm, pop-ups, links or network requests.',
+    '- Keep it under about 500 lines and make sure it runs without errors.',
+    '- Make an original game. If the request names an existing game, film, show or character, do not use its name, characters, art or levels: make your own game of that kind.',
+    '- It is for children: no gore and nothing sexual.',
+    '- If the request is not clearly a game, make a small game inspired by it.'
+  ].join('\n');
+
+  function brainKey() {
+    try { return localStorage.getItem(BRAIN_KEY) || ''; } catch (e) { return ''; }
+  }
+  function brainModels() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(BRAIN_MODELS) || '[]');
+      var names = Array.isArray(saved) ? saved.filter(function (name) { return /^[\w.-]{1,80}$/.test(name); }) : [];
+      return names.length ? names : BRAIN_WANTED.slice(0, 3);
+    } catch (e) { return BRAIN_WANTED.slice(0, 3); }
+  }
+
+  // One request to Google. Always settles with { status, data }; status 0
+  // means it never got through.
+  function brainCall(path, key, body, ms) {
+    var stop = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (stop) stop.abort(); }, ms);
+    var options = { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': key }, referrerPolicy: 'no-referrer' };
+    if (stop) options.signal = stop.signal;
+    if (body) {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
+    return fetch(BRAIN_API + path, options).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        return { status: response.status, data: data || {} };
+      });
+    }).catch(function () {
+      return { status: 0, data: {} };
+    }).then(function (result) {
+      clearTimeout(timer);
+      return result;
+    });
+  }
+
+  // What went wrong with a request, or '' when nothing did.
+  function brainFault(result) {
+    if (result.status === 200) return '';
+    if (result.status === 0) return 'offline';
+    var error = result.data.error || {};
+    if (result.status === 401 || result.status === 403 || /API key/i.test(error.message || '')) return 'key';
+    if (result.status === 429) return 'limit';
+    if (result.status === 404) return 'model';
+    if (result.status >= 500) return 'busy';
+    return 'other';
+  }
+  var BRAIN_FAULTS = {
+    offline: "I couldn't reach Google's AI. Check the internet and try again.",
+    key: "Google didn't accept the AI brain's key. Open \"AI brain\" on the chats page and paste it again.",
+    limit: "The free plan's limit is used up for now. Try again in a minute, or tomorrow.",
+    model: "Google's AI didn't answer.",
+    busy: "Google's AI is busy right now.",
+    other: "Google's AI couldn't do that one.",
+    refused: "Google's AI wouldn't write that one.",
+    long: 'That game came out too big to finish. Ask for a smaller one.',
+    empty: "Google's AI answered, but not with a game."
+  };
+
+  // Checks a key by asking which models it can use, and keeps the list.
+  function brainCheck(key) {
+    return brainCall('models?pageSize=1000', key, null, 20000).then(function (result) {
+      var fault = brainFault(result);
+      if (fault) return fault;
+      var can = (result.data.models || []).filter(function (model) {
+        return model && typeof model.name === 'string' &&
+               (model.supportedGenerationMethods || []).indexOf('generateContent') !== -1;
+      }).map(function (model) { return model.name.replace(/^models\//, ''); });
+      var picked = BRAIN_WANTED.filter(function (name) { return can.indexOf(name) !== -1; });
+      if (!picked.length) {
+        picked = can.filter(function (name) {
+          return /^gemini-.*flash/.test(name) && !/lite|image|tts|audio|live|embed/.test(name);
+        }).sort().reverse().slice(0, 3);
+      }
+      try {
+        localStorage.setItem(BRAIN_KEY, key);
+        localStorage.setItem(BRAIN_MODELS, JSON.stringify(picked));
+      } catch (e) { return 'other'; }
+      return '';
+    });
+  }
+
+  // The game inside an answer: one whole HTML page, or '' when there isn't one.
+  function gameCode(text) {
+    var answer = String(text || '');
+    var start = answer.search(/<!doctype html|<html[\s>]/i);
+    var end = answer.toLowerCase().lastIndexOf('</html>');
+    if (start === -1 || end < start) return '';
+    return answer.slice(start, end + 7);
+  }
+
+  // Asks for a game. Settles with { code } or { fault }.
+  function brainWrite(wanted) {
+    var key = brainKey();
+    var models = brainModels();
+    var body = {
+      systemInstruction: { parts: [{ text: GAME_BRIEF }] },
+      contents: [{ role: 'user', parts: [{ text: 'Make this game: ' + wanted }] }]
+    };
+    function attempt(index) {
+      var path = 'models/' + encodeURIComponent(models[index]) + ':generateContent';
+      return brainCall(path, key, body, 150000).then(function (result) {
+        var fault = brainFault(result);
+        // Another model may still have room, or may exist when this one doesn't.
+        if ((fault === 'model' || fault === 'limit' || fault === 'busy') && index + 1 < models.length) {
+          return attempt(index + 1);
+        }
+        if (fault) return { fault: fault };
+        var candidate = (result.data.candidates || [])[0];
+        if (!candidate || !candidate.content) return { fault: 'refused' };
+        var text = (candidate.content.parts || []).filter(function (part) {
+          return part && !part.thought && typeof part.text === 'string';
+        }).map(function (part) { return part.text; }).join('');
+        var code = gameCode(text);
+        if (code && code.length <= MAX_CODE) return { code: code };
+        return { fault: candidate.finishReason === 'MAX_TOKENS' || code ? 'long' : 'empty' };
+      });
+    }
+    return attempt(0);
+  }
+
+  // A written game runs in a locked box: it can't see this page, the chats
+  // or the key, and the only thing it may load is the 3D library.
+  var GAME_GUARD = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
+    'script-src \'unsafe-inline\' https://cdn.jsdelivr.net; style-src \'unsafe-inline\'; img-src data: blob:; ' +
+    'media-src data: blob:; font-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+  function guardCode(code) {
+    var head = code.match(/<head[^>]*>/i) || code.match(/<html[^>]*>/i);
+    if (!head) return GAME_GUARD + code;
+    var at = head.index + head[0].length;
+    return code.slice(0, at) + GAME_GUARD + code.slice(at);
+  }
+
+  // Saved games wait behind a Play button, so a long chat doesn't start
+  // them all at once.
+  function buildMade(box, code, live) {
+    var frame = null;
+    var row = el('div', 'game-row');
+    function play() {
+      if (frame) box.removeChild(frame);
+      frame = document.createElement('iframe');
+      frame.className = 'game-frame' + (size.textContent === 'Smaller' ? ' big' : '');
+      frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.setAttribute('title', 'Game');
+      frame.srcdoc = guardCode(code);
+      box.insertBefore(frame, row);
+      start.textContent = 'Restart';
+      size.hidden = false;
+    }
+    var start = gameButton('Play this game', play, 'go');
+    var size = gameButton('Bigger', function () {
+      var big = frame.classList.toggle('big');
+      size.textContent = big ? 'Smaller' : 'Bigger';
+    });
+    size.hidden = true;
+    row.appendChild(start);
+    row.appendChild(size);
+    box.appendChild(row);
+    if (live) play();
   }
 
   // ---- Weather ----
@@ -2932,6 +3192,27 @@
       if (chatReply) return { role: 'agent', text: chatReply };
       if (game) {
         if (!game.kind) return gameMenuReply(game);
+        if (brainKey()) {
+          // The AI brain writes this one. That can take a minute.
+          var title = game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
+          pending.firstChild.textContent = 'Asking the AI brain to write your ' + title + '…';
+          var slow = setTimeout(function () {
+            pending.firstChild.textContent = 'Still writing your ' + title + '. This can take a minute…';
+          }, 12000);
+          return brainWrite(query).then(function (made) {
+            clearTimeout(slow);
+            if (made.code) {
+              return { role: 'agent', text: "Here's your " + title + ', written by the AI brain.',
+                       detail: 'Click the game first so the keys work. If it is broken, ask again and it will write a new one.',
+                       code: made.code };
+            }
+            // Something went wrong, so it falls back to a game it has.
+            var spare = gameReply(game);
+            spare.text = BRAIN_FAULTS[made.fault] + ' Here is one of my own games instead: ' +
+                         shorten(game.label, 60) + '.';
+            return spare;
+          });
+        }
         // Building takes a few steps, so it's clear something is being made.
         pending.firstChild.textContent = 'Planning your ' + shorten(game.guess ? game.wanted + ' game' : game.label, 60) + '…';
         return wait(1200).then(function () {
@@ -2971,7 +3252,7 @@
       addMessage(chat, reply);
       if (activeChat === chat && pending.parentNode === messagesBox) {
         messagesBox.removeChild(pending);
-        renderMessage(reply);
+        renderMessage(reply, true);
         chatInput.focus();
       }
     });
@@ -3153,6 +3434,61 @@
   }
   document.getElementById('logout').addEventListener('click', logOut);
 
+  // The AI brain screen: paste a key, or take it away again.
+  var brainOpen = document.getElementById('open-brain');
+  var brainState = document.getElementById('brain-state');
+  var brainInput = document.getElementById('brain-key');
+  var brainError = document.getElementById('brain-error');
+  var brainSave = document.getElementById('brain-save');
+  var brainRemove = document.getElementById('brain-remove');
+  function showBrain() {
+    var on = !!brainKey();
+    brainOpen.textContent = on ? 'AI brain: on' : 'Add a free AI brain';
+    brainState.textContent = on
+      ? 'The AI brain is on. Ask for any small game, even a simple 3D one, and it writes it for you.'
+      : 'Add a free key from Google and Laptop Agent can write any small game you ask for, even simple 3D ones.';
+    brainRemove.hidden = !on;
+    brainSave.textContent = on ? 'Save a new key' : 'Save';
+  }
+  showBrain();
+  brainOpen.addEventListener('click', function () {
+    brainInput.value = '';
+    setError(brainInput, brainError, '');
+    showBrain();
+    show('brain');
+  });
+  document.getElementById('brain-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var key = brainInput.value.trim();
+    if (!key) { setError(brainInput, brainError, 'Paste your key first.'); return; }
+    if (/\s/.test(key) || key.length > 300) {
+      setError(brainInput, brainError, "That doesn't look like a key. Copy it again and paste the whole thing.");
+      return;
+    }
+    setError(brainInput, brainError, '');
+    brainSave.disabled = true;
+    brainSave.textContent = 'Checking the key…';
+    brainCheck(key).then(function (fault) {
+      brainSave.disabled = false;
+      showBrain();
+      if (fault) {
+        setError(brainInput, brainError,
+          fault === 'key' ? "Google didn't accept that key. Copy it again and paste the whole thing."
+          : fault === 'offline' ? "I couldn't reach Google. Check the internet and try again."
+          : "Google couldn't check the key right now. Try again in a minute.");
+        return;
+      }
+      brainInput.value = '';
+    });
+  });
+  brainRemove.addEventListener('click', function () {
+    try {
+      localStorage.removeItem(BRAIN_KEY);
+      localStorage.removeItem(BRAIN_MODELS);
+    } catch (e) {}
+    showBrain();
+  });
+
   // Opening the page with "#logout" on the end of the address starts it
   // signed out, on the main menu. Saved chats are kept for the next login.
   function logOutIfAsked() {
@@ -3237,6 +3573,9 @@
       var copy = { role: message.role === 'user' ? 'user' : 'agent', text: text(message.text, 2000) };
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
+      if (typeof message.code === 'string' && message.code.length <= MAX_CODE && gameCode(message.code)) {
+        copy.code = message.code;
+      }
       if (Array.isArray(message.lines)) {
         copy.lines = message.lines.slice(0, 10).map(function (line) { return text(line, 500); });
       }
