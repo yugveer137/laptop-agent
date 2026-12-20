@@ -396,6 +396,9 @@
     min-width: 40px;
   }
   .game-btn:hover:not(:disabled) { border-color: var(--muted); }
+  .ask-gemini { justify-content: flex-start; align-items: center; }
+  .ask-note { margin: 0; font-size: 14px; color: var(--muted); flex-basis: 100%; }
+  .ask-note:empty { display: none; }
   .game-btn:disabled { cursor: default; }
   .game-btn.go {
     background: var(--accent);
@@ -810,6 +813,46 @@
     });
   }
 
+  // When the AI brain is out of limits, the question can go to the Gemini
+  // website instead, where it uses the limits of whoever is signed in there.
+  // The question is copied, and the person pastes it in themselves.
+  var GEMINI_HOME = 'https://gemini.google.com/app';
+  function copyText(text) {
+    function fallback() {
+      var box = document.createElement('textarea');
+      box.value = text;
+      box.setAttribute('readonly', '');
+      box.style.position = 'fixed';
+      box.style.opacity = '0';
+      document.body.appendChild(box);
+      box.select();
+      var done = false;
+      try { done = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(box);
+      return done;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, fallback);
+    }
+    return Promise.resolve(fallback());
+  }
+  function askGeminiRow(question) {
+    var row = el('div', 'game-row ask-gemini');
+    var note = el('p', 'ask-note');
+    note.setAttribute('role', 'status');
+    var button = gameButton('Ask Gemini instead', function () {
+      copyText(question).then(function (copied) {
+        note.textContent = copied
+          ? 'Your question is copied. In Gemini, paste it (⌘V) and press Enter.'
+          : 'Gemini is open. Type your question there: ' + question;
+      });
+      window.open(GEMINI_HOME, '_blank', 'noopener,noreferrer');
+    }, 'go');
+    row.appendChild(button);
+    row.appendChild(note);
+    return row;
+  }
+
   function renderMessage(message, fresh) {
     var bubble = document.createElement('div');
     bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'agent');
@@ -872,6 +915,9 @@
       }
       bubble.appendChild(block);
     });
+    if (typeof message.askGemini === 'string' && message.askGemini) {
+      bubble.appendChild(askGeminiRow(message.askGemini));
+    }
     messagesBox.appendChild(bubble);
     messagesBox.scrollTop = messagesBox.scrollHeight;
     // A reply that starts with a warning, like running out of limits, shows
@@ -2891,6 +2937,14 @@
     empty: "Google's AI answered, but not with a game.",
     blank: "Google's AI didn't give an answer. Try asking another way."
   };
+  // Out of limits, a reply also offers to ask the Gemini website instead.
+  function limitReply(reply, made, question) {
+    if (made.fault === 'limit' || made.fault === 'limitDay') {
+      reply.askGemini = String(question).slice(0, 2000);
+      reply.text += ' You can also ask Gemini on its own website, using the Google account signed in there.';
+    }
+    return reply;
+  }
   // What to say about a failed game. When Google said how long to wait for
   // the per-minute limit, say that instead of "a minute".
   function brainFaultText(made) {
@@ -3424,14 +3478,14 @@
                        detail: 'Click the game first so the keys work. If it is broken, ask again and it will write a new one.',
                        code: made.code };
             }
-            return { role: 'agent', text: brainFaultText(made), notice: true };
+            return limitReply({ role: 'agent', text: brainFaultText(made), notice: true }, made, query);
           });
         }
         pending.firstChild.textContent = 'Asking the AI brain…';
         return brainAnswer(chat.messages).then(function (said) {
           if (said.fault) {
-            return { role: 'agent', notice: true,
-                     text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) };
+            return limitReply({ role: 'agent', notice: true,
+                     text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
           }
           return { role: 'agent', text: said.text, rich: true, items: said.items };
         });
@@ -3799,6 +3853,7 @@
       var copy = { role: message.role === 'user' ? 'user' : 'agent',
                    text: text(message.text, message.rich === true ? MAX_ANSWER : 2000) };
       if (message.rich === true) copy.rich = true;
+      if (typeof message.askGemini === 'string' && message.askGemini) copy.askGemini = text(message.askGemini, 2000);
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
       if (typeof message.code === 'string' && message.code.length <= MAX_CODE && gameCode(message.code)) {
