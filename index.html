@@ -312,6 +312,13 @@
   }
   .msg p { margin: 0; }
   .msg p + p { margin-top: 8px; }
+  .msg ul, .msg ol { margin: 8px 0 0; padding-left: 22px; }
+  .msg li + li { margin-top: 4px; }
+  .msg ul + p, .msg ol + p, .msg pre + p { margin-top: 8px; }
+  .msg code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
+  .msg pre { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3);
+             overflow-x: auto; white-space: pre; }
+  .msg a { color: inherit; }
   .msg.pending { color: var(--muted); }
   @media (prefers-reduced-motion: no-preference) {
     .msg.pending { animation: pulse 1.2s ease-in-out infinite; }
@@ -565,7 +572,7 @@
       <button class="primary" id="brain-save" type="submit">Save</button>
     </form>
     <button class="link" id="brain-remove" type="button" hidden>Remove the key</button>
-    <p class="note">The key stays on this laptop. When you ask for a game, your request is sent to Google's Gemini AI, which writes the game. The free plan has a daily limit.</p>
+    <p class="note">The key stays on this laptop. While a key is saved, everything you type in a chat is sent to Google's Gemini AI, which answers it or writes the game. The free plan has a daily limit, and when it runs out the chat says so.</p>
   </section>
 
   <!-- 5. A chat. For now it can only search the web: there is no AI model behind it yet. -->
@@ -713,10 +720,102 @@
     return cut.slice(0, Math.max(cut.lastIndexOf(' '), limit - 40)) + '…';
   }
 
+  // The AI brain answers in simple Markdown. It is built into the page
+  // piece by piece as plain text, so nothing in an answer can run as code.
+  function renderInline(into, text) {
+    var pattern = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^)\s]+)\)|\*([^*\s][^*]*)\*/g;
+    var at = 0;
+    var found;
+    while ((found = pattern.exec(text))) {
+      if (found.index > at) into.appendChild(document.createTextNode(text.slice(at, found.index)));
+      var piece;
+      if (found[1]) {
+        piece = document.createElement('strong');
+        piece.textContent = found[1];
+      } else if (found[2]) {
+        piece = document.createElement('code');
+        piece.textContent = found[2];
+      } else if (found[3]) {
+        piece = document.createElement('a');
+        piece.href = found[4];
+        piece.target = '_blank';
+        piece.rel = 'noopener noreferrer';
+        piece.textContent = found[3];
+      } else {
+        piece = document.createElement('em');
+        piece.textContent = found[5];
+      }
+      into.appendChild(piece);
+      at = pattern.lastIndex;
+    }
+    if (at < text.length) into.appendChild(document.createTextNode(text.slice(at)));
+  }
+  function renderRich(bubble, text) {
+    var paragraph = null;
+    var list = null;
+    var code = null;
+    function close() { paragraph = null; list = null; }
+    String(text).split('\n').forEach(function (line) {
+      if (/^\s*```/.test(line)) {
+        if (code) { code = null; return; }
+        close();
+        var pre = document.createElement('pre');
+        code = document.createElement('code');
+        pre.appendChild(code);
+        bubble.appendChild(pre);
+        return;
+      }
+      if (code) {
+        code.textContent += (code.textContent ? '\n' : '') + line;
+        return;
+      }
+      var item = line.match(/^\s*(?:([-*+•])|(\d+)[.)])\s+(.*)$/);
+      if (item) {
+        var kind = item[1] ? 'UL' : 'OL';
+        if (!list || list.tagName !== kind) {
+          paragraph = null;
+          list = document.createElement(kind.toLowerCase());
+          bubble.appendChild(list);
+        }
+        var li = document.createElement('li');
+        renderInline(li, item[3]);
+        list.appendChild(li);
+        return;
+      }
+      if (!line.trim()) { close(); return; }
+      var heading = line.match(/^\s*#{1,6}\s+(.*)$/);
+      if (heading) {
+        close();
+        var title = document.createElement('p');
+        var strong = document.createElement('strong');
+        renderInline(strong, heading[1]);
+        title.appendChild(strong);
+        bubble.appendChild(title);
+        return;
+      }
+      // A line indented under a list item carries on that item.
+      if (list && /^\s+/.test(line)) {
+        list.lastChild.appendChild(document.createTextNode(' '));
+        renderInline(list.lastChild, line.trim());
+        return;
+      }
+      list = null;
+      if (paragraph) {
+        paragraph.appendChild(document.createElement('br'));
+      } else {
+        paragraph = document.createElement('p');
+        bubble.appendChild(paragraph);
+      }
+      renderInline(paragraph, line.trim());
+    });
+  }
+
   function renderMessage(message, fresh) {
     var bubble = document.createElement('div');
     bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'agent');
-    if (message.text) {
+    if (message.text && message.rich === true) {
+      renderRich(bubble, message.text);
+    } else if (message.text) {
       var paragraph = document.createElement('p');
       paragraph.textContent = message.text;
       bubble.appendChild(paragraph);
@@ -758,8 +857,13 @@
       block.appendChild(link);
       var host = document.createElement('span');
       host.className = 'host';
-      host.textContent = hostOf(url);
-      block.appendChild(host);
+      // Google's search links all go through one Google address, which
+      // says nothing about the source, so it isn't shown.
+      var site = hostOf(url);
+      if (site !== 'vertexaisearch.cloud.google.com') {
+        host.textContent = site;
+        block.appendChild(host);
+      }
       if (item.snippet) {
         var snippet = document.createElement('span');
         snippet.className = 'snippet';
@@ -2784,7 +2888,8 @@
     other: "Google's AI couldn't do that one.",
     refused: "Google's AI wouldn't write that one.",
     long: 'That game came out too big to finish. Ask for a smaller one.',
-    empty: "Google's AI answered, but not with a game."
+    empty: "Google's AI answered, but not with a game.",
+    blank: "Google's AI didn't give an answer. Try asking another way."
   };
   // What to say about a failed game. When Google said how long to wait for
   // the per-minute limit, say that instead of "a minute".
@@ -2830,20 +2935,17 @@
     return answer.slice(start, end + 7);
   }
 
-  // Asks for a game. Settles with { code } or { fault }.
-  function brainWrite(wanted) {
+  // Sends one request to Gemini, moving on to the next model when one is out
+  // of room or missing. Settles with { candidate } or { fault, wait }.
+  function brainAsk(body, ms) {
     var key = brainKey();
     var models = brainModels();
-    var body = {
-      systemInstruction: { parts: [{ text: GAME_BRIEF }] },
-      contents: [{ role: 'user', parts: [{ text: 'Make this game: ' + wanted }] }]
-    };
     // The limit that ran out on an earlier model, so it is still reported
     // when the last model fails some other way.
     var limited = null;
     function attempt(index) {
       var path = 'models/' + encodeURIComponent(models[index]) + ':generateContent';
-      return brainCall(path, key, body, 150000).then(function (result) {
+      return brainCall(path, key, body, ms).then(function (result) {
         var fault = brainFault(result);
         if (fault === 'limit' || fault === 'limitDay') {
           // A minute's wait is the better news, so it wins over today's limit.
@@ -2857,15 +2959,88 @@
         if (fault) return { fault: fault };
         var candidate = (result.data.candidates || [])[0];
         if (!candidate || !candidate.content) return { fault: 'refused' };
-        var text = (candidate.content.parts || []).filter(function (part) {
-          return part && !part.thought && typeof part.text === 'string';
-        }).map(function (part) { return part.text; }).join('');
-        var code = gameCode(text);
-        if (code && code.length <= MAX_CODE) return { code: code };
-        return { fault: candidate.finishReason === 'MAX_TOKENS' || code ? 'long' : 'empty' };
+        return { candidate: candidate };
       });
     }
     return attempt(0);
+  }
+  function answerText(candidate) {
+    return (candidate.content.parts || []).filter(function (part) {
+      return part && !part.thought && typeof part.text === 'string';
+    }).map(function (part) { return part.text; }).join('').trim();
+  }
+
+  // Asks for a game. Settles with { code } or { fault }.
+  function brainWrite(wanted) {
+    return brainAsk({
+      systemInstruction: { parts: [{ text: GAME_BRIEF }] },
+      contents: [{ role: 'user', parts: [{ text: 'Make this game: ' + wanted }] }]
+    }, 150000).then(function (asked) {
+      if (asked.fault) return asked;
+      var code = gameCode(answerText(asked.candidate));
+      if (code && code.length <= MAX_CODE) return { code: code };
+      return { fault: asked.candidate.finishReason === 'MAX_TOKENS' || code ? 'long' : 'empty' };
+    });
+  }
+
+  // With a key, everything that isn't a game is answered by Gemini, which
+  // can look things up with Google Search.
+  var MAX_ANSWER = 8000;
+  function chatBrief() {
+    var place = savedPlace();
+    return [
+      'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
+      'Answer what was asked, clearly and briefly. Use short paragraphs, and a list only when it helps.',
+      'Use Google Search for anything that changes: news, weather, prices, scores, opening hours and recent events.',
+      'Write simple Markdown only: **bold**, *italics*, lists with "- " or "1. ", and [links](https://...). No tables, headings, images or code blocks, unless code is asked for.',
+      'Keep it family-friendly.',
+      'If they want a game, say to ask for it like "make a cat game" and you will write it.',
+      'Today is ' + new Date().toDateString() + '.' +
+        (place && place.name ? ' When no place is given for the weather, use ' + place.name + '.' : '')
+    ].join('\n');
+  }
+  // The chat so far, as Gemini wants it: turns that start with the person
+  // and take turns.
+  function brainHistory(messages) {
+    var turns = [];
+    messages.slice(-16).forEach(function (message) {
+      var role = message.role === 'user' ? 'user' : 'model';
+      var said = [message.text, message.detail].concat(message.lines || [])
+        .filter(function (part) { return typeof part === 'string' && part; }).join('\n').slice(0, 4000);
+      if (!said) return;
+      if (!turns.length && role !== 'user') return;
+      var last = turns[turns.length - 1];
+      if (last && last.role === role) last.parts[0].text += '\n\n' + said;
+      else turns.push({ role: role, parts: [{ text: said }] });
+    });
+    return turns;
+  }
+  // Settles with { text, items } or { fault, wait }.
+  function brainAnswer(messages) {
+    var body = {
+      systemInstruction: { parts: [{ text: chatBrief() }] },
+      contents: brainHistory(messages),
+      tools: [{ google_search: {} }]
+    };
+    return brainAsk(body, 90000).then(function (asked) {
+      // Some keys or models can't search: then it answers without searching.
+      if (asked.fault !== 'other') return asked;
+      delete body.tools;
+      return brainAsk(body, 90000);
+    }).then(function (asked) {
+      if (asked.fault) return asked;
+      var text = answerText(asked.candidate).slice(0, MAX_ANSWER);
+      if (!text) return { fault: 'blank' };
+      var seen = {};
+      var items = ((asked.candidate.groundingMetadata || {}).groundingChunks || []).map(function (chunk) {
+        return chunk && chunk.web ? { title: String(chunk.web.title || ''), url: safeUrl(chunk.web.uri) } : null;
+      }).filter(function (item) {
+        if (!item || !item.url || seen[item.title || item.url]) return false;
+        seen[item.title || item.url] = true;
+        return true;
+      }).slice(0, 4);
+      return { text: text, items: items };
+    });
   }
 
   // A written game runs in a locked box: it can't see this page, the chats
@@ -3233,11 +3408,10 @@
     var topic = (chatReply || shop || news || game || weather) ? '' : extractTopic(query);
 
     wait(900).then(function () {
-      if (chatReply) return { role: 'agent', text: chatReply };
-      if (game) {
-        if (!game.kind) return gameMenuReply(game);
-        if (brainKey()) {
-          // The AI brain writes this one. That can take a minute.
+      // With a key, the AI brain does everything: it writes every game and
+      // answers everything else. Nothing built in is used.
+      if (brainKey()) {
+        if (game) {
           var title = game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
           pending.firstChild.textContent = 'Asking the AI brain to write your ' + title + '…';
           var slow = setTimeout(function () {
@@ -3250,14 +3424,21 @@
                        detail: 'Click the game first so the keys work. If it is broken, ask again and it will write a new one.',
                        code: made.code };
             }
-            // Something went wrong, so it falls back to a game it has.
-            var spare = gameReply(game);
-            spare.text = brainFaultText(made) + ' Here is one of my own games instead: ' +
-                         shorten(game.label, 60) + '.';
-            spare.notice = true;
-            return spare;
+            return { role: 'agent', text: brainFaultText(made), notice: true };
           });
         }
+        pending.firstChild.textContent = 'Asking the AI brain…';
+        return brainAnswer(chat.messages).then(function (said) {
+          if (said.fault) {
+            return { role: 'agent', notice: true,
+                     text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) };
+          }
+          return { role: 'agent', text: said.text, rich: true, items: said.items };
+        });
+      }
+      if (chatReply) return { role: 'agent', text: chatReply };
+      if (game) {
+        if (!game.kind) return gameMenuReply(game);
         // Building takes a few steps, so it's clear something is being made.
         pending.firstChild.textContent = 'Planning your ' + shorten(game.guess ? game.wanted + ' game' : game.label, 60) + '…';
         return wait(1200).then(function () {
@@ -3490,8 +3671,8 @@
     var on = !!brainKey();
     brainOpen.textContent = on ? 'AI brain: on' : 'Add a free AI brain';
     brainState.textContent = on
-      ? 'The AI brain is on. Ask for any small game, even a simple 3D one, and it writes it for you.'
-      : 'Add a free key from Google and Laptop Agent can write any small game you ask for, even simple 3D ones.';
+      ? 'The AI brain is on. It answers everything you ask in a chat, and writes any small game you ask for, even a simple 3D one.'
+      : 'Add a free key from Google and the AI brain answers everything you ask in a chat, and writes any small game you ask for, even simple 3D ones.';
     brainRemove.hidden = !on;
     brainSave.textContent = on ? 'Save a new key' : 'Save';
   }
@@ -3615,7 +3796,9 @@
     var messages = [];
     chat.messages.slice(-MAX_MESSAGES).forEach(function (message) {
       if (!message || typeof message !== 'object') return;
-      var copy = { role: message.role === 'user' ? 'user' : 'agent', text: text(message.text, 2000) };
+      var copy = { role: message.role === 'user' ? 'user' : 'agent',
+                   text: text(message.text, message.rich === true ? MAX_ANSWER : 2000) };
+      if (message.rich === true) copy.rich = true;
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
       if (typeof message.code === 'string' && message.code.length <= MAX_CODE && gameCode(message.code)) {
