@@ -770,6 +770,11 @@
     });
     messagesBox.appendChild(bubble);
     messagesBox.scrollTop = messagesBox.scrollHeight;
+    // A reply that starts with a warning, like running out of limits, shows
+    // its top so the warning isn't hidden above the game.
+    if (fresh === true && message.notice) {
+      messagesBox.scrollTop += bubble.getBoundingClientRect().top - messagesBox.getBoundingClientRect().top - 8;
+    }
     return bubble;
   }
 
@@ -2746,15 +2751,34 @@
     if (result.status === 0) return 'offline';
     var error = result.data.error || {};
     if (result.status === 401 || result.status === 403 || /API key/i.test(error.message || '')) return 'key';
-    if (result.status === 429) return 'limit';
+    if (result.status === 429 || error.status === 'RESOURCE_EXHAUSTED') {
+      // Google says which limit ran out: the one for today, or the one for
+      // this minute.
+      var day = (error.details || []).some(function (detail) {
+        return (detail.violations || []).some(function (violation) {
+          return /PerDay/i.test(violation.quotaId || '');
+        });
+      });
+      return day ? 'limitDay' : 'limit';
+    }
     if (result.status === 404) return 'model';
     if (result.status >= 500) return 'busy';
     return 'other';
   }
+  // How many seconds Google says to wait before asking again, or 0.
+  function brainWait(result) {
+    var wait = 0;
+    ((result.data.error || {}).details || []).forEach(function (detail) {
+      var seconds = parseFloat(String(detail.retryDelay || ''));
+      if (seconds > 0) wait = Math.ceil(seconds);
+    });
+    return wait;
+  }
   var BRAIN_FAULTS = {
     offline: "I couldn't reach Google's AI. Check the internet and try again.",
     key: "Google didn't accept the AI brain's key. Open \"AI brain\" on the chats page and paste it again.",
-    limit: "The free plan's limit is used up for now. Try again in a minute, or tomorrow.",
+    limit: 'Ran out of limits for now. The free plan only lets the AI brain write a few games a minute. Wait a minute and ask again. If this keeps happening, today\'s limit is used up and it comes back tomorrow.',
+    limitDay: "Ran out of limits for today. The AI brain's free plan from Google is used up, and it comes back tomorrow.",
     model: "Google's AI didn't answer.",
     busy: "Google's AI is busy right now.",
     other: "Google's AI couldn't do that one.",
@@ -2762,6 +2786,17 @@
     long: 'That game came out too big to finish. Ask for a smaller one.',
     empty: "Google's AI answered, but not with a game."
   };
+  // What to say about a failed game. When Google said how long to wait for
+  // the per-minute limit, say that instead of "a minute".
+  function brainFaultText(made) {
+    if (made.fault === 'limit' && made.wait) {
+      var wait = made.wait < 60 ? made.wait + ' seconds'
+               : Math.ceil(made.wait / 60) + (made.wait <= 60 ? ' minute' : ' minutes');
+      return 'Ran out of limits for now. The free plan only lets the AI brain write a few games a minute. Wait about ' +
+             wait + ' and ask again.';
+    }
+    return BRAIN_FAULTS[made.fault] || BRAIN_FAULTS.other;
+  }
 
   // Checks a key by asking which models it can use, and keeps the list.
   function brainCheck(key) {
@@ -2803,14 +2838,22 @@
       systemInstruction: { parts: [{ text: GAME_BRIEF }] },
       contents: [{ role: 'user', parts: [{ text: 'Make this game: ' + wanted }] }]
     };
+    // The limit that ran out on an earlier model, so it is still reported
+    // when the last model fails some other way.
+    var limited = null;
     function attempt(index) {
       var path = 'models/' + encodeURIComponent(models[index]) + ':generateContent';
       return brainCall(path, key, body, 150000).then(function (result) {
         var fault = brainFault(result);
+        if (fault === 'limit' || fault === 'limitDay') {
+          // A minute's wait is the better news, so it wins over today's limit.
+          if (!limited || fault === 'limit') limited = { fault: fault, wait: brainWait(result) };
+        }
         // Another model may still have room, or may exist when this one doesn't.
-        if ((fault === 'model' || fault === 'limit' || fault === 'busy') && index + 1 < models.length) {
+        if ((fault === 'model' || fault === 'limit' || fault === 'limitDay' || fault === 'busy') && index + 1 < models.length) {
           return attempt(index + 1);
         }
+        if (limited && (fault === 'model' || fault === 'limit' || fault === 'limitDay' || fault === 'busy')) return limited;
         if (fault) return { fault: fault };
         var candidate = (result.data.candidates || [])[0];
         if (!candidate || !candidate.content) return { fault: 'refused' };
@@ -3209,8 +3252,9 @@
             }
             // Something went wrong, so it falls back to a game it has.
             var spare = gameReply(game);
-            spare.text = BRAIN_FAULTS[made.fault] + ' Here is one of my own games instead: ' +
+            spare.text = brainFaultText(made) + ' Here is one of my own games instead: ' +
                          shorten(game.label, 60) + '.';
+            spare.notice = true;
             return spare;
           });
         }
