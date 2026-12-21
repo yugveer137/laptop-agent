@@ -3048,7 +3048,13 @@
       'Use Google Search for anything that changes: news, weather, prices, scores, opening hours and recent events.',
       'Write simple Markdown only: **bold**, *italics*, lists with "- " or "1. ", and [links](https://...). No tables, headings, images or code blocks, unless code is asked for.',
       'Keep it family-friendly.',
-      'If they want a game, say to ask for it like "make a cat game" and you will write it.',
+      'This chat can also write small games that run in the browser.',
+      'Only when the person clearly asks you to make a game right now, reply with nothing but one line: ' +
+        'MAKE_GAME: followed by a full description of the game, with every detail they gave anywhere in this chat. The game is then written for them.',
+      'If they are only talking about a game, planning one, or say they will send you something first (like pictures, a story or rules), ' +
+        'do not make it yet. Say that sounds good, tell them you will make it when they send it, and ask a short question about anything you still need.',
+      'When it is unclear whether they want the game now, ask them instead of making it.',
+      'You cannot make pictures or image files here. Games you write draw things with shapes, colours and emoji. Say so if they ask for pictures.',
       'Today is ' + new Date().toDateString() + '.' +
         (place && place.name ? ' When no place is given for the weather, use ' + place.name + '.' : '')
     ].join('\n');
@@ -3085,6 +3091,9 @@
       if (asked.fault) return asked;
       var text = answerText(asked.candidate).slice(0, MAX_ANSWER);
       if (!text) return { fault: 'blank' };
+      // The AI decided a game should be made now, and described it.
+      var wants = text.match(/MAKE_GAME:\s*([\s\S]+)/);
+      if (wants && wants[1].trim()) return { makeGame: wants[1].trim().slice(0, 2000) };
       var seen = {};
       var items = ((asked.candidate.groundingMetadata || {}).groundingChunks || []).map(function (chunk) {
         return chunk && chunk.web ? { title: String(chunk.web.title || ''), url: safeUrl(chunk.web.uri) } : null;
@@ -3462,16 +3471,23 @@
     var topic = (chatReply || shop || news || game || weather) ? '' : extractTopic(query);
 
     wait(900).then(function () {
-      // With a key, the AI brain does everything: it writes every game and
-      // answers everything else. Nothing built in is used.
+      // With a key, the AI brain does everything. It reads each message
+      // first and only writes a game when it is really being asked for one
+      // now; talk about a game gets an answer or a question instead.
       if (brainKey()) {
-        if (game) {
-          var title = game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
-          pending.firstChild.textContent = 'Asking the AI brain to write your ' + title + '…';
+        pending.firstChild.textContent = 'Asking the AI brain…';
+        return brainAnswer(chat.messages).then(function (said) {
+          if (said.fault) {
+            return limitReply({ role: 'agent', notice: true,
+                     text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
+          }
+          if (!said.makeGame) return { role: 'agent', text: said.text, rich: true, items: said.items };
+          var title = game && game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
+          pending.firstChild.textContent = 'Writing your ' + title + '…';
           var slow = setTimeout(function () {
             pending.firstChild.textContent = 'Still writing your ' + title + '. This can take a minute…';
           }, 12000);
-          return brainWrite(query).then(function (made) {
+          return brainWrite(said.makeGame).then(function (made) {
             clearTimeout(slow);
             if (made.code) {
               return { role: 'agent', text: "Here's your " + title + ', written by the AI brain.',
@@ -3480,14 +3496,6 @@
             }
             return limitReply({ role: 'agent', text: brainFaultText(made), notice: true }, made, query);
           });
-        }
-        pending.firstChild.textContent = 'Asking the AI brain…';
-        return brainAnswer(chat.messages).then(function (said) {
-          if (said.fault) {
-            return limitReply({ role: 'agent', notice: true,
-                     text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
-          }
-          return { role: 'agent', text: said.text, rich: true, items: said.items };
         });
       }
       if (chatReply) return { role: 'agent', text: chatReply };
