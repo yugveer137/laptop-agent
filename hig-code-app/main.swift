@@ -472,6 +472,12 @@ final class BrainBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             let question: [String: Any] = ["model": model, "messages": messages, "stream": false,
                                            "options": ["num_predict": 600]]
+            // With a number to answer to, the words are passed to the page
+            // as they are written, instead of all at the end.
+            if let id = body["stream"] as? Int, let web = message.webView {
+                stream(question, id: id, web: web, done: replyHandler)
+                return
+            }
             ask("/api/chat", question, wait: 300) { answer in
                 let text = ((answer?["message"] as? [String: Any])?["content"] as? String) ?? ""
                 let fault = answer == nil ? "offline" : (answer?["error"] as? String ?? "")
@@ -479,6 +485,41 @@ final class BrainBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
         default:
             replyHandler(nil, "Not known")
+        }
+    }
+
+    private func stream(_ question: [String: Any], id: Int, web: WKWebView, done: @escaping (Any?, String?) -> Void) {
+        var body = question
+        body["stream"] = true
+        guard let url = URL(string: BrainBridge.home + "/api/chat"),
+              let data = try? JSONSerialization.data(withJSONObject: body) else {
+            done(["text": "", "error": "offline"], nil)
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 300)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        Task { @MainActor [weak web] in
+            var text = ""
+            var fault = ""
+            do {
+                let (bytes, _) = try await URLSession.shared.bytes(for: request)
+                // Ollama sends one small JSON line for each few letters.
+                for try await line in bytes.lines {
+                    guard let packed = line.data(using: .utf8),
+                          let part = (try? JSONSerialization.jsonObject(with: packed)) as? [String: Any] else { continue }
+                    if let problem = part["error"] as? String { fault = problem }
+                    guard let piece = (part["message"] as? [String: Any])?["content"] as? String, !piece.isEmpty else { continue }
+                    text += piece
+                    if let safe = try? JSONSerialization.data(withJSONObject: [piece]), let list = String(data: safe, encoding: .utf8) {
+                        web?.evaluateJavaScript("window.laptopBrainPiece && window.laptopBrainPiece(\(id), \(list)[0])", completionHandler: nil)
+                    }
+                }
+            } catch {
+                if text.isEmpty { fault = "offline" }
+            }
+            done(["text": text, "error": fault], nil)
         }
     }
 
@@ -538,7 +579,9 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
         window.delegate = self
         window.setFrameAutosaveName(name)
         if window.frame.origin == .zero { window.center() }
-        web.load(URLRequest(url: url))
+        // Always fetched fresh, so a new version of Laptop Agent shows up as
+        // soon as the window is opened again.
+        web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

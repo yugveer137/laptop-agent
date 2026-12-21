@@ -367,6 +367,7 @@
   .msg pre { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3);
              overflow-x: auto; white-space: pre; }
   .msg a { color: inherit; }
+  .msg .by { margin-top: 8px; font-size: 12px; color: var(--muted); }
   .msg.pending { color: var(--muted); }
   @media (prefers-reduced-motion: no-preference) {
     .msg.pending { animation: pulse 1.2s ease-in-out infinite; }
@@ -707,7 +708,7 @@
   <section class="screen" id="screen-chat" hidden>
     <button class="link back" type="button" data-back="chats">&larr; All chats</button>
     <h1 tabindex="-1" id="chat-title">Chat</h1>
-    <p class="note">This chat can search the web, get today's news and the weather, search Amazon, Costco and Walmart, and build small games. Just ask, like "make a cat game".</p>
+    <p class="note">This chat can search the web, get today's news and the weather, search Amazon, Costco and Walmart, and build small games. Just ask, like "make a cat game". You can add a picture, and teach it by starting a message with "teach".</p>
     <div class="messages" id="messages" role="log" aria-live="polite"></div>
     <div class="attached" id="chat-attached" hidden>
       <img id="chat-attached-img" alt="The picture you are adding">
@@ -1067,6 +1068,12 @@
     });
     if (typeof message.askGemini === 'string' && message.askGemini) {
       bubble.appendChild(askGeminiRow(message.askGemini));
+    }
+    if (message.by === 'laptop' || message.by === 'gemini') {
+      var by = document.createElement('p');
+      by.className = 'by';
+      by.textContent = message.by === 'laptop' ? 'Answered by the AI on this laptop' : 'Answered by Gemini';
+      bubble.appendChild(by);
     }
     messagesBox.appendChild(bubble);
     messagesBox.scrollTop = messagesBox.scrollHeight;
@@ -3415,21 +3422,36 @@
      .concat(looked ? ['Notes from a web search for "' + topic + '":', looked.notes] : []).join('\n');
   }
   // Settles with { text } or { fault }.
-  function localAnswer(messages, model, picture, looked, topic) {
+  // Words from the laptop brain arrive here as it writes them, when the app
+  // is new enough to send them; each answer being written has a number.
+  var writing = {};
+  var nextWriting = 1;
+  window.laptopBrainPiece = function (id, piece) {
+    if (typeof writing[id] === 'function' && typeof piece === 'string') writing[id](piece);
+  };
+  function localAnswer(messages, model, picture, looked, topic, onPiece) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve({ fault: 'offline' });
+    var id = nextWriting++;
     var turns = brainHistory(messages).slice(-10).map(function (turn) {
       return { role: turn.role === 'user' ? 'user' : 'assistant', content: turn.parts[0].text };
     });
     var newest = turns[turns.length - 1];
     if (picture && newest && newest.role === 'user') newest.images = [picture];
-    return Promise.resolve(bridge.postMessage({
-      type: 'chat', model: model,
-      messages: [{ role: 'system', content: localBrief(looked, topic) }].concat(turns)
-    })).then(function (said) {
+    var asking = { type: 'chat', model: model,
+                   messages: [{ role: 'system', content: localBrief(looked, topic) }].concat(turns) };
+    if (onPiece) {
+      writing[id] = onPiece;
+      asking.stream = id;
+    }
+    return Promise.resolve(bridge.postMessage(asking)).then(function (said) {
+      delete writing[id];
       var text = said && typeof said.text === 'string' ? said.text.trim().slice(0, MAX_ANSWER) : '';
       return text ? { text: text } : { fault: (said && said.error) || 'empty' };
-    }, function () { return { fault: 'offline' }; });
+    }, function () {
+      delete writing[id];
+      return { fault: 'offline' };
+    });
   }
 
   // An AI looks at a picture once and says what is in it, in words. Gemini
@@ -3944,7 +3966,7 @@
             return limitReply({ role: 'agent', notice: true,
                      text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
           }
-          if (!said.makeGame) return { role: 'agent', text: said.text, rich: true, items: said.items };
+          if (!said.makeGame) return { role: 'agent', text: said.text, rich: true, by: 'gemini', items: said.items };
           var title = game && game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
           pending.firstChild.textContent = 'Writing your ' + title + '…';
           var slow = setTimeout(function () {
@@ -3980,10 +4002,23 @@
             var slow = setTimeout(function () {
               pending.firstChild.textContent = 'Still thinking. The laptop brain is slower than Gemini…';
             }, 15000);
-            return localAnswer(chat.messages, model, picture && picture.big, looked, about).then(function (said) {
+            // The answer shows up word by word while it is being written.
+            var written = '';
+            function onPiece(piece) {
               clearTimeout(slow);
-              if (!said.text) return builtIn();
-              return { role: 'agent', text: said.text, rich: true, items: looked ? looked.items : undefined };
+              written += piece;
+              if (pending.parentNode !== messagesBox) return;
+              pending.classList.remove('pending');
+              pending.firstChild.textContent = written;
+              messagesBox.scrollTop = messagesBox.scrollHeight;
+            }
+            return localAnswer(chat.messages, model, picture && picture.big, looked, about, onPiece).then(function (said) {
+              clearTimeout(slow);
+              if (!said.text) {
+                pending.classList.add('pending');
+                return builtIn();
+              }
+              return { role: 'agent', text: said.text, rich: true, by: 'laptop', items: looked ? looked.items : undefined };
             });
           });
         });
@@ -4465,6 +4500,7 @@
                    text: text(message.text, message.rich === true ? MAX_ANSWER : 2000) };
       if (message.rich === true) copy.rich = true;
       if (safePicture(message.picture)) copy.picture = message.picture;
+      if (message.by === 'laptop' || message.by === 'gemini') copy.by = message.by;
       if (typeof message.askGemini === 'string' && message.askGemini) copy.askGemini = text(message.askGemini, 2000);
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
