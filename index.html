@@ -532,6 +532,54 @@
     padding: 12px 18px;
   }
 
+  .composer .secondary {
+    width: auto;
+    flex: none;
+    padding: 12px 12px;
+  }
+  .attached {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 10px;
+  }
+  .attached[hidden] { display: none; }
+  .attached img, .msg img.shown {
+    display: block;
+    max-width: 200px;
+    max-height: 150px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+  }
+  .msg img.shown { margin-bottom: 8px; }
+  .attached .link { margin: 0; }
+  .pic-buttons { display: flex; gap: 8px; margin: 10px 0 0; }
+  .camera {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.7);
+  }
+  .camera[hidden] { display: none; }
+  .camera-box {
+    width: min(560px, 100%);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+  }
+  .camera video {
+    display: block;
+    width: 100%;
+    border-radius: 10px;
+    background: #000;
+    margin-bottom: 12px;
+  }
+
   .link.back {
     display: inline-block;
     margin: -12px 0 10px -10px;
@@ -614,12 +662,20 @@
       <label for="teach-text">New lesson</label>
       <textarea id="teach-text" name="teach-text" maxlength="500" aria-describedby="teach-error"
                 placeholder="Like: My dog is called Rex. Or: Always answer in short sentences."></textarea>
+      <div class="pic-buttons">
+        <button class="secondary" id="teach-pic" type="button">Add a picture</button>
+        <button class="secondary" id="teach-cam" type="button">Take a picture</button>
+      </div>
+      <div class="attached" id="teach-attached" style="margin-top:10px" hidden>
+        <img id="teach-attached-img" alt="The picture for this lesson">
+        <button class="link" id="teach-attached-remove" type="button">Remove the picture</button>
+      </div>
       <p class="error" id="teach-error" role="alert"></p>
-      <button class="primary" type="submit">Teach it</button>
+      <button class="primary" id="teach-save" type="submit">Teach it</button>
     </form>
     <p class="empty" id="teach-empty">No lessons yet.</p>
     <ul class="lesson-list" id="teach-list"></ul>
-    <p class="note" style="margin-top:22px">Lessons stay on this laptop. You can also teach it inside a chat: start your message with the word "teach", like "teach my favourite colour is green". With the AI brain on, it follows your lessons in everything it says. Without a key, it tells you the lesson that fits your question.</p>
+    <p class="note" style="margin-top:22px">Lessons stay on this laptop. You can also teach it inside a chat: start your message with the word "teach", like "teach my favourite colour is green". With the AI brain on, it follows your lessons in everything it says. Without a key, it tells you the lesson that fits your question. A lesson with a picture needs an AI brain: it looks at the picture once and remembers what it saw, in words.</p>
   </section>
 
   <!-- The AI brain: a free Google key that lets it write new games. -->
@@ -651,12 +707,29 @@
     <h1 tabindex="-1" id="chat-title">Chat</h1>
     <p class="note">This chat can search the web, get today's news and the weather, search Amazon, Costco and Walmart, and build small games. Just ask, like "make a cat game".</p>
     <div class="messages" id="messages" role="log" aria-live="polite"></div>
+    <div class="attached" id="chat-attached" hidden>
+      <img id="chat-attached-img" alt="The picture you are adding">
+      <button class="link" id="chat-attached-remove" type="button">Remove the picture</button>
+    </div>
     <form class="composer" id="chat-form">
+      <button class="secondary" id="chat-pic" type="button" title="Add a picture from a file">Picture</button>
+      <button class="secondary" id="chat-cam" type="button" title="Take a picture with the camera">Camera</button>
       <input id="chat-input" type="text" placeholder="Ask something" aria-label="Message"
              autocomplete="off" maxlength="300">
       <button class="primary" id="chat-send" type="submit">Send</button>
     </form>
   </section>
+
+  <!-- Shared by the chat and the Teach screen: choosing or taking a picture. -->
+  <input id="pic-file" type="file" accept="image/*" hidden>
+  <div class="camera" id="camera" role="dialog" aria-label="Take a picture" hidden>
+    <div class="camera-box">
+      <video id="camera-video" autoplay playsinline muted></video>
+      <p class="error" id="camera-error" role="alert"></p>
+      <button class="primary" id="camera-take" type="button">Take picture</button>
+      <button class="link" id="camera-cancel" type="button">Cancel</button>
+    </div>
+  </div>
 
 </main>
 
@@ -924,6 +997,13 @@
   function renderMessage(message, fresh) {
     var bubble = document.createElement('div');
     bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'agent');
+    if (safePicture(message.picture)) {
+      var shown = document.createElement('img');
+      shown.className = 'shown';
+      shown.alt = 'A picture you sent';
+      shown.src = message.picture;
+      bubble.appendChild(shown);
+    }
     if (message.text && message.rich === true) {
       renderRich(bubble, message.text);
     } else if (message.text) {
@@ -3105,13 +3185,109 @@
     });
   }
 
+  // ---- Pictures ----
+  // A picture can be added to a chat message or to a lesson, from a file or
+  // from the camera. It is made small first. The AI is sent a medium copy
+  // once; only a little copy is kept in the saved chat.
+  var PICTURE_START = 'data:image/jpeg;base64,';
+  function safePicture(value) {
+    return typeof value === 'string' && value.length < 60000 && value.indexOf(PICTURE_START) === 0 &&
+      /^[A-Za-z0-9+\/=]+$/.test(value.slice(PICTURE_START.length));
+  }
+  function shrink(source, width, height, most, quality) {
+    var scale = Math.min(1, most / Math.max(width, height));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    var pen = canvas.getContext('2d');
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+  // What is waiting to be sent: { big, small } for the chat and for Teach.
+  var pictures = { chat: null, teach: null };
+  function showAttached(where) {
+    var one = pictures[where];
+    document.getElementById(where + '-attached').hidden = !one;
+    if (one) document.getElementById(where + '-attached-img').src = one.small;
+  }
+  function setPicture(where, source, width, height) {
+    if (!width || !height) return false;
+    try {
+      pictures[where] = { big: shrink(source, width, height, 768, 0.85).slice(PICTURE_START.length),
+                          small: shrink(source, width, height, 200, 0.7) };
+    } catch (e) { return false; }
+    showAttached(where);
+    return true;
+  }
+  function dropPicture(where) {
+    pictures[where] = null;
+    showAttached(where);
+  }
+  var picFile = document.getElementById('pic-file');
+  var picFor = 'chat';
+  picFile.addEventListener('change', function () {
+    var file = picFile.files && picFile.files[0];
+    picFile.value = '';
+    if (!file) return;
+    var address = URL.createObjectURL(file);
+    var image = new Image();
+    image.onload = function () {
+      setPicture(picFor, image, image.naturalWidth, image.naturalHeight);
+      URL.revokeObjectURL(address);
+    };
+    image.onerror = function () { URL.revokeObjectURL(address); };
+    image.src = address;
+  });
+  var cameraBox = document.getElementById('camera');
+  var cameraVideo = document.getElementById('camera-video');
+  var cameraError = document.getElementById('camera-error');
+  var cameraTake = document.getElementById('camera-take');
+  var cameraStream = null;
+  function closeCamera() {
+    if (cameraStream) cameraStream.getTracks().forEach(function (track) { track.stop(); });
+    cameraStream = null;
+    cameraVideo.srcObject = null;
+    cameraBox.hidden = true;
+  }
+  function openCamera(where) {
+    picFor = where;
+    cameraError.textContent = '';
+    cameraTake.disabled = true;
+    cameraBox.hidden = false;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      cameraError.textContent = "This browser can't use the camera here.";
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: true }).then(function (stream) {
+      if (cameraBox.hidden) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
+      cameraStream = stream;
+      cameraVideo.srcObject = stream;
+      cameraTake.disabled = false;
+      cameraTake.focus();
+    }, function () {
+      cameraError.textContent = "I couldn't use the camera. Allow the camera for this page, then try again.";
+    });
+  }
+  cameraTake.addEventListener('click', function () {
+    if (setPicture(picFor, cameraVideo, cameraVideo.videoWidth, cameraVideo.videoHeight)) closeCamera();
+    else cameraError.textContent = 'The camera is not ready yet. Try again in a moment.';
+  });
+  document.getElementById('camera-cancel').addEventListener('click', closeCamera);
+  ['chat', 'teach'].forEach(function (where) {
+    document.getElementById(where + '-pic').addEventListener('click', function () { picFor = where; picFile.click(); });
+    document.getElementById(where + '-cam').addEventListener('click', function () { openCamera(where); });
+    document.getElementById(where + '-attached-remove').addEventListener('click', function () { dropPicture(where); });
+  });
+
   // ---- Lessons ----
   // Things the person has taught it, kept on this laptop. With a key they
   // are given to Gemini with every question. Without one, the lesson that
   // best fits the question is given back.
   var LESSONS_KEY = 'laptopAgent.lessons';
   var MAX_LESSONS = 80;
-  var MAX_LESSON = 500;
+  var MAX_LESSON = 700;
   function loadLessons() {
     try {
       var saved = JSON.parse(localStorage.getItem(LESSONS_KEY) || '[]');
@@ -3136,7 +3312,7 @@
   }
   // "teach my dog is called Rex" in a chat: gives back the lesson, or ''.
   function lessonAsked(message) {
-    var found = /^\s*(?:teach|learn)(?:\s+(?:you|yourself|it|this|that))?\s*[:,\-]?\s+(.+)$/i.exec(message);
+    var found = /^\s*(?:teach|learn)(?:\s+(?:you|yourself|it))?\s*[:,\-]?\s+(.+)$/i.exec(message);
     return found ? found[1].trim() : '';
   }
   var LESSON_SKIP = /^(the|and|for|are|was|were|you|your|what|whats|who|how|why|when|where|which|that|this|with|about|does|did|can|could|would|should|will|have|has|had|not|but|from|they|them|his|her|its|our|tell|say|know|please|is|am|be|do|me|my|of|to|in|on|at|it|an|a|i)$/;
@@ -3204,12 +3380,14 @@
     ].concat(lessonLines()).join('\n');
   }
   // Settles with { text } or { fault }.
-  function localAnswer(messages, model) {
+  function localAnswer(messages, model, picture) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve({ fault: 'offline' });
     var turns = brainHistory(messages).slice(-10).map(function (turn) {
       return { role: turn.role === 'user' ? 'user' : 'assistant', content: turn.parts[0].text };
     });
+    var newest = turns[turns.length - 1];
+    if (picture && newest && newest.role === 'user') newest.images = [picture];
     return Promise.resolve(bridge.postMessage({
       type: 'chat', model: model,
       messages: [{ role: 'system', content: localBrief() }].concat(turns)
@@ -3217,6 +3395,37 @@
       var text = said && typeof said.text === 'string' ? said.text.trim().slice(0, MAX_ANSWER) : '';
       return text ? { text: text } : { fault: (said && said.error) || 'empty' };
     }, function () { return { fault: 'offline' }; });
+  }
+
+  // An AI looks at a picture once and says what is in it, in words. Gemini
+  // does it if there is a key, else the laptop brain. Settles with '' if
+  // neither could.
+  function describePicture(big, about) {
+    var ask = 'Describe this picture in one or two short sentences, so that it can be recognised later. Only say what is in it.' +
+      (about ? ' The person says this about it: "' + about.slice(0, 300) + '"' : '');
+    function tidy(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 320); }
+    if (brainKey()) {
+      return brainAsk({ contents: [{ role: 'user', parts: [{ text: ask }, { inline_data: { mime_type: 'image/jpeg', data: big } }] }] }, 60000)
+        .then(function (asked) { return asked.fault ? '' : tidy(answerText(asked.candidate)); });
+    }
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve('');
+    return localCheck().then(function (model) {
+      if (!model) return '';
+      return Promise.resolve(bridge.postMessage({ type: 'chat', model: model,
+        messages: [{ role: 'user', content: ask, images: [big] }] }))
+        .then(function (said) { return tidy(said && said.text); }, function () { return ''; });
+    });
+  }
+  // A lesson with a picture: settles with { lesson } or { problem }.
+  function pictureLesson(text, big) {
+    var about = String(text || '').trim();
+    return describePicture(big, about).then(function (seen) {
+      if (!seen) {
+        return { problem: 'I need an AI brain to look at pictures. Add a key, or use Laptop Agent inside Hig Code Terminal with the laptop brain on.' };
+      }
+      return { lesson: (about ? about + ' [The picture shows: ' + seen + ']' : 'I was shown a picture of this: ' + seen).slice(0, MAX_LESSON) };
+    });
   }
 
   // With a key, everything that isn't a game is answered by Gemini, which
@@ -3260,12 +3469,16 @@
     return turns;
   }
   // Settles with { text, items } or { fault, wait }.
-  function brainAnswer(messages) {
+  function brainAnswer(messages, picture) {
     var body = {
       systemInstruction: { parts: [{ text: chatBrief() }] },
       contents: brainHistory(messages),
       tools: [{ google_search: {} }]
     };
+    var newest = body.contents[body.contents.length - 1];
+    if (picture && newest && newest.role === 'user') {
+      newest.parts.push({ inline_data: { mime_type: 'image/jpeg', data: picture } });
+    }
     return brainAsk(body, 90000).then(function (asked) {
       // Some keys or models can't search: then it answers without searching.
       if (asked.fault !== 'other') return asked;
@@ -3623,21 +3836,38 @@
     event.preventDefault();
     var query = chatInput.value.trim();
     var chat = activeChat;
-    if (!query || !chat || searching) return;
+    var picture = pictures.chat;
+    if ((!query && !picture) || !chat || searching) return;
+    if (!query) query = 'What is in this picture?';
 
     var question = { role: 'user', text: query };
+    if (picture) question.picture = picture.small;
     addMessage(chat, question);
     renderMessage(question);
     chatInput.value = '';
+    dropPicture('chat');
 
-    // "teach ..." saves a lesson and is answered straight away.
+    // "teach ..." saves a lesson and is answered straight away. With a
+    // picture, an AI looks at the picture first.
     var lesson = lessonAsked(query);
     if (lesson) {
-      var problem = addLesson(lesson);
-      var learned = problem ? { role: 'agent', text: problem }
-        : { role: 'agent', text: 'Got it. I will remember this:', detail: lesson };
-      addMessage(chat, learned);
-      renderMessage(learned, true);
+      var learn = function (problem, saved) {
+        var learned = problem ? { role: 'agent', text: problem }
+          : { role: 'agent', text: 'Got it. I will remember this:', detail: saved };
+        addMessage(chat, learned);
+        if (activeChat === chat) renderMessage(learned, true);
+      };
+      if (!picture) { learn(addLesson(lesson), lesson); return; }
+      searching = true;
+      chatSend.disabled = true;
+      var looking = renderMessage({ role: 'agent', text: 'Looking at the picture…' });
+      looking.classList.add('pending');
+      pictureLesson(lesson, picture.big).then(function (made) {
+        searching = false;
+        chatSend.disabled = false;
+        if (looking.parentNode) looking.parentNode.removeChild(looking);
+        learn(made.problem || addLesson(made.lesson), made.lesson);
+      });
       return;
     }
 
@@ -3674,7 +3904,7 @@
       // now; talk about a game gets an answer or a question instead.
       if (brainKey()) {
         pending.firstChild.textContent = 'Asking the AI brain…';
-        return brainAnswer(chat.messages).then(function (said) {
+        return brainAnswer(chat.messages, picture && picture.big).then(function (said) {
           if (said.fault) {
             return limitReply({ role: 'agent', notice: true,
                      text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
@@ -3699,14 +3929,14 @@
       // With no key, inside Hig Code Terminal, the AI on this laptop answers
       // what the built-in helpers can't: anything but hellos, games, weather,
       // news and shopping. If it isn't there, the built-in answers are used.
-      if (localBridge() && !greeted && !shop && !news && !game && !weather) {
+      if (localBridge() && (picture || (!greeted && !shop && !news && !game && !weather))) {
         return localCheck().then(function (model) {
           if (!model) return builtIn();
-          pending.firstChild.textContent = 'Thinking on this laptop…';
+          pending.firstChild.textContent = picture ? 'Looking at the picture on this laptop…' : 'Thinking on this laptop…';
           var slow = setTimeout(function () {
             pending.firstChild.textContent = 'Still thinking. The laptop brain is slower than Gemini…';
           }, 15000);
-          return localAnswer(chat.messages, model).then(function (said) {
+          return localAnswer(chat.messages, model, picture && picture.big).then(function (said) {
             clearTimeout(slow);
             return said.text ? { role: 'agent', text: said.text, rich: true } : builtIn();
           });
@@ -3715,6 +3945,9 @@
       return builtIn();
 
       function builtIn() {
+      if (picture) {
+        return { role: 'agent', text: 'I need an AI brain to look at pictures. Add a key, or use Laptop Agent inside Hig Code Terminal with the laptop brain on.' };
+      }
       if (chatReply) return { role: 'agent', text: chatReply };
       if (taught) return { role: 'agent', text: 'You taught me this:', detail: taught };
       if (game) {
@@ -3972,18 +4205,32 @@
   }
   document.getElementById('open-teach').addEventListener('click', function () {
     teachText.value = '';
+    dropPicture('teach');
     setError(teachText, teachError, '');
     renderLessons();
     show('teach');
   });
   document.getElementById('teach-form').addEventListener('submit', function (event) {
     event.preventDefault();
-    var problem = addLesson(teachText.value);
-    setError(teachText, teachError, problem);
-    if (problem) return;
-    teachText.value = '';
-    renderLessons();
-    teachText.focus();
+    var picture = pictures.teach;
+    var done = function (problem) {
+      setError(teachText, teachError, problem);
+      if (problem) return;
+      teachText.value = '';
+      dropPicture('teach');
+      renderLessons();
+      teachText.focus();
+    };
+    if (!picture) { done(addLesson(teachText.value)); return; }
+    // With a picture, an AI looks at it first and the lesson keeps what it saw.
+    var save = document.getElementById('teach-save');
+    save.disabled = true;
+    save.textContent = 'Looking at the picture…';
+    pictureLesson(teachText.value, picture.big).then(function (made) {
+      save.disabled = false;
+      save.textContent = 'Teach it';
+      done(made.problem || addLesson(made.lesson));
+    });
   });
 
   // The AI brain screen: paste a key, or take it away again.
@@ -4136,6 +4383,7 @@
       var copy = { role: message.role === 'user' ? 'user' : 'agent',
                    text: text(message.text, message.rich === true ? MAX_ANSWER : 2000) };
       if (message.rich === true) copy.rich = true;
+      if (safePicture(message.picture)) copy.picture = message.picture;
       if (typeof message.askGemini === 'string' && message.askGemini) copy.askGemini = text(message.askGemini, 2000);
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
