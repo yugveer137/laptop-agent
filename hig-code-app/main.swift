@@ -177,6 +177,18 @@ func newPictureFile(_ kind: String, _ ending: String) -> URL? {
     return folder.appendingPathComponent("\(kind)-\(stamp.string(from: Date())).\(ending)")
 }
 
+// A small copy of a picture, packed as text, for showing in the window.
+// Returns nil if the file isn't a picture.
+func smallPicture(_ file: URL) -> String? {
+    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                    kCGImageSourceCreateThumbnailWithTransform: true,
+                                    kCGImageSourceThumbnailMaxPixelSize: 480]
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+          let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+    return data.base64EncodedString()
+}
+
 // The terminal's screen. Files dropped on it are handed to the window
 // instead of being opened by the web view.
 final class TermWebView: WKWebView {
@@ -218,6 +230,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     var onOpenCamera: ((TerminalWindow) -> Void)?
     private var watcher: Timer?
     private var claudeOn = false
+    // Pictures shown in the strip at the top of the window, by number.
+    private var pictures: [Int: URL] = [:]
+    private var nextPicture = 1
 
     init(page: String) {
         self.page = page
@@ -301,6 +316,12 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             choosePictures()
         case "camera":
             onOpenCamera?(self)
+        case "givePicture":
+            if let file = (body["id"] as? Int).flatMap({ pictures[$0] }) { typeFiles([file]) }
+        case "openPicture":
+            if let file = (body["id"] as? Int).flatMap({ pictures[$0] }) { NSWorkspace.shared.open(file) }
+        case "removePicture":
+            if let id = body["id"] as? Int { pictures[id] = nil }
         case "agent":
             onOpenAgent?()
         case "code":
@@ -310,13 +331,29 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         }
     }
 
-    // A picture goes into the terminal as the path of its file, which is
-    // how command-line programs, Claude included, are given pictures.
+    // A picture is shown as a picture, in the strip at the top of the
+    // window. Nothing is typed until "Give to Claude" is pressed. Any other
+    // kind of file is typed in as its path straight away.
     func addFiles(_ files: [URL]) {
+        var others: [URL] = []
+        for file in files {
+            guard let small = smallPicture(file) else { others.append(file); continue }
+            let id = nextPicture
+            nextPicture += 1
+            pictures[id] = file
+            web.evaluateJavaScript("hig.picture(\(id), '\(small)')", completionHandler: nil)
+        }
+        typeFiles(others)
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("hig.focus()", completionHandler: nil)
+    }
+
+    // The path of a file is how command-line programs, Claude included,
+    // are given that file.
+    private func typeFiles(_ files: [URL]) {
         guard shell.running, !files.isEmpty else { return }
         let typed = files.map { "'" + $0.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ") + " "
         shell.write(Data(typed.utf8))
-        window.makeKeyAndOrderFront(nil)
         web.evaluateJavaScript("hig.focus()", completionHandler: nil)
     }
 
@@ -602,7 +639,7 @@ final class CameraWindow: NSObject, NSWindowDelegate, AVCapturePhotoCaptureDeleg
                 self.label.stringValue = "The picture couldn't be taken. Try again."
                 return
             }
-            self.label.stringValue = "Picture taken. Its file is typed into the terminal."
+            self.label.stringValue = "Picture taken. It is in the Hig Code window."
             self.onPicture?(file)
         }
     }

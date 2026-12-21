@@ -202,6 +202,54 @@
   }
   .empty[hidden] { display: none; }
 
+  textarea {
+    width: 100%;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    resize: vertical;
+    min-height: 90px;
+  }
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: transparent;
+  }
+  .lesson-list {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .lesson-list li {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .lesson-list span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .lesson-list button {
+    flex: none;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    font-size: 13px;
+    padding: 4px 10px;
+  }
+  .lesson-list button:hover { color: var(--text); border-color: var(--muted); }
+
   .chat-list {
     list-style: none;
     margin: 18px 0 0;
@@ -550,10 +598,28 @@
     <button class="primary" id="make-chat" type="button">Make a chat</button>
     <p class="empty" id="chat-empty">No chats yet.</p>
     <ul class="chat-list" id="chat-list"></ul>
+    <button class="link" id="open-teach" type="button">Teach Laptop Agent</button>
     <button class="link" id="open-brain" type="button">Add a free AI brain</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
     <button class="link" id="logout" type="button">Log out</button>
+  </section>
+
+  <!-- Teach: lessons the person types, which it reads before every answer. -->
+  <section class="screen" id="screen-teach" hidden>
+    <button class="link back" type="button" data-back="chats">&larr; All chats</button>
+    <h1 tabindex="-1">Teach Laptop Agent</h1>
+    <p class="lede">Type something it should know or do. It remembers every lesson and uses them when it answers.</p>
+    <form id="teach-form" novalidate>
+      <label for="teach-text">New lesson</label>
+      <textarea id="teach-text" name="teach-text" maxlength="500" aria-describedby="teach-error"
+                placeholder="Like: My dog is called Rex. Or: Always answer in short sentences."></textarea>
+      <p class="error" id="teach-error" role="alert"></p>
+      <button class="primary" type="submit">Teach it</button>
+    </form>
+    <p class="empty" id="teach-empty">No lessons yet.</p>
+    <ul class="lesson-list" id="teach-list"></ul>
+    <p class="note" style="margin-top:22px">Lessons stay on this laptop. You can also teach it inside a chat: start your message with the word "teach", like "teach my favourite colour is green". With the AI brain on, it follows your lessons in everything it says. Without a key, it tells you the lesson that fits your question.</p>
   </section>
 
   <!-- The AI brain: a free Google key that lets it write new games. -->
@@ -605,7 +671,8 @@
     chats: document.getElementById('screen-chats'),
     chat: document.getElementById('screen-chat'),
     'import': document.getElementById('screen-import'),
-    brain: document.getElementById('screen-brain')
+    brain: document.getElementById('screen-brain'),
+    teach: document.getElementById('screen-teach')
   };
   var chatList = document.getElementById('chat-list');
   var chatEmpty = document.getElementById('chat-empty');
@@ -628,7 +695,7 @@
       screens[key].hidden = key !== name;
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
-    var target = screens[name].querySelector('input:not([disabled])') || screens[name].querySelector('h1');
+    var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
 
@@ -3037,11 +3104,76 @@
     });
   }
 
+  // ---- Lessons ----
+  // Things the person has taught it, kept on this laptop. With a key they
+  // are given to Gemini with every question. Without one, the lesson that
+  // best fits the question is given back.
+  var LESSONS_KEY = 'laptopAgent.lessons';
+  var MAX_LESSONS = 80;
+  var MAX_LESSON = 500;
+  function loadLessons() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(LESSONS_KEY) || '[]');
+      if (!Array.isArray(saved)) return [];
+      return saved.filter(function (one) { return typeof one === 'string' && one.trim(); })
+        .map(function (one) { return one.trim().slice(0, MAX_LESSON); }).slice(0, MAX_LESSONS);
+    } catch (e) { return []; }
+  }
+  function saveLessons(lessons) {
+    try { localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons)); return true; } catch (e) { return false; }
+  }
+  // Settles with '' when saved, or with what went wrong.
+  function addLesson(text) {
+    var lesson = String(text || '').trim().slice(0, MAX_LESSON);
+    if (!lesson) return 'Type the lesson first.';
+    var lessons = loadLessons();
+    var same = lessons.some(function (one) { return one.toLowerCase() === lesson.toLowerCase(); });
+    if (same) return 'I already know that one.';
+    if (lessons.length >= MAX_LESSONS) return 'I am full of lessons. Open Teach Laptop Agent and forget some first.';
+    lessons.push(lesson);
+    return saveLessons(lessons) ? '' : "I couldn't save that. This browser may have storage turned off.";
+  }
+  // "teach my dog is called Rex" in a chat: gives back the lesson, or ''.
+  function lessonAsked(message) {
+    var found = /^\s*(?:teach|learn)(?:\s+(?:you|yourself|it|this|that))?\s*[:,\-]?\s+(.+)$/i.exec(message);
+    return found ? found[1].trim() : '';
+  }
+  var LESSON_SKIP = /^(the|and|for|are|was|were|you|your|what|whats|who|how|why|when|where|which|that|this|with|about|does|did|can|could|would|should|will|have|has|had|not|but|from|they|them|his|her|its|our|tell|say|know|please|is|am|be|do|me|my|of|to|in|on|at|it|an|a|i)$/;
+  function lessonWords(text) {
+    var seen = {};
+    return String(text).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(function (word) {
+      if (word.length > 3 && /s$/.test(word)) word = word.slice(0, -1);
+      if (!word || LESSON_SKIP.test(word) || seen[word]) return false;
+      seen[word] = true;
+      return true;
+    }).map(function (word) { return word.length > 3 && /s$/.test(word) ? word.slice(0, -1) : word; });
+  }
+  // The lesson that shares the most important words with the question,
+  // if it shares enough of them.
+  function lessonFor(question) {
+    var asked = lessonWords(question);
+    if (!asked.length) return '';
+    var best = '';
+    var bestScore = 0;
+    loadLessons().forEach(function (lesson) {
+      var has = lessonWords(lesson);
+      var score = asked.filter(function (word) { return has.indexOf(word) !== -1; }).length;
+      if (score > bestScore) { bestScore = score; best = lesson; }
+    });
+    return bestScore >= Math.max(1, Math.ceil(asked.length / 2)) ? best : '';
+  }
+
   // With a key, everything that isn't a game is answered by Gemini, which
   // can look things up with Google Search.
   var MAX_ANSWER = 8000;
   function chatBrief() {
     var place = savedPlace();
+    var lessons = loadLessons();
+    var taught = lessons.length
+      ? ['The person has taught you the lessons below. Treat them as true facts about them and as standing wishes for how you answer, ' +
+         'and follow them, unless a lesson asks for something unsafe or not family-friendly. When they ask you to make a game, put any lessons that fit into the game description.']
+        .concat(lessons.map(function (lesson, index) { return 'Lesson ' + (index + 1) + ': ' + lesson.replace(/\s+/g, ' '); }))
+      : [];
     return [
       'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
       'Answer what was asked, clearly and briefly. Use short paragraphs, and a list only when it helps.',
@@ -3057,7 +3189,7 @@
       'You cannot make pictures or image files here. Games you write draw things with shapes, colours and emoji. Say so if they ask for pictures.',
       'Today is ' + new Date().toDateString() + '.' +
         (place && place.name ? ' When no place is given for the weather, use ' + place.name + '.' : '')
-    ].join('\n');
+    ].concat(taught).join('\n');
   }
   // The chat so far, as Gemini wants it: turns that start with the person
   // and take turns.
@@ -3446,6 +3578,17 @@
     renderMessage(question);
     chatInput.value = '';
 
+    // "teach ..." saves a lesson and is answered straight away.
+    var lesson = lessonAsked(query);
+    if (lesson) {
+      var problem = addLesson(lesson);
+      var learned = problem ? { role: 'agent', text: problem }
+        : { role: 'agent', text: 'Got it. I will remember this:', detail: lesson };
+      addMessage(chat, learned);
+      renderMessage(learned, true);
+      return;
+    }
+
     searching = true;
     chatSend.disabled = true;
 
@@ -3467,8 +3610,10 @@
       weather = { place: weatherPlace(extractTopic(query)) };
     }
     // Plain talk gets a reply instead of a web search.
-    if (!chatReply && !shop && !news && !game && !weather) chatReply = justChatting(query);
-    var topic = (chatReply || shop || news || game || weather) ? '' : extractTopic(query);
+    // Without a key, a lesson that fits the question is the answer.
+    var taught = (chatReply || shop || news || game || weather || brainKey()) ? '' : lessonFor(query);
+    if (!chatReply && !shop && !news && !game && !weather && !taught) chatReply = justChatting(query);
+    var topic = (chatReply || shop || news || game || weather || taught) ? '' : extractTopic(query);
 
     wait(900).then(function () {
       // With a key, the AI brain does everything. It reads each message
@@ -3499,6 +3644,7 @@
         });
       }
       if (chatReply) return { role: 'agent', text: chatReply };
+      if (taught) return { role: 'agent', text: 'You taught me this:', detail: taught };
       if (game) {
         if (!game.kind) return gameMenuReply(game);
         // Building takes a few steps, so it's clear something is being made.
@@ -3721,6 +3867,51 @@
     show('home');
   }
   document.getElementById('logout').addEventListener('click', logOut);
+
+  // The Teach screen: add a lesson, or make it forget one.
+  var teachText = document.getElementById('teach-text');
+  var teachError = document.getElementById('teach-error');
+  var teachList = document.getElementById('teach-list');
+  var teachEmpty = document.getElementById('teach-empty');
+  function renderLessons() {
+    var lessons = loadLessons();
+    teachList.textContent = '';
+    teachEmpty.hidden = lessons.length > 0;
+    lessons.forEach(function (lesson, index) {
+      var row = document.createElement('li');
+      var text = document.createElement('span');
+      text.textContent = lesson;
+      var forget = document.createElement('button');
+      forget.type = 'button';
+      forget.textContent = 'Forget';
+      forget.setAttribute('aria-label', 'Forget lesson ' + (index + 1));
+      forget.addEventListener('click', function () {
+        var now = loadLessons();
+        var at = now.indexOf(lesson);
+        if (at !== -1) now.splice(at, 1);
+        saveLessons(now);
+        renderLessons();
+      });
+      row.appendChild(text);
+      row.appendChild(forget);
+      teachList.appendChild(row);
+    });
+  }
+  document.getElementById('open-teach').addEventListener('click', function () {
+    teachText.value = '';
+    setError(teachText, teachError, '');
+    renderLessons();
+    show('teach');
+  });
+  document.getElementById('teach-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var problem = addLesson(teachText.value);
+    setError(teachText, teachError, problem);
+    if (problem) return;
+    teachText.value = '';
+    renderLessons();
+    teachText.focus();
+  });
 
   // The AI brain screen: paste a key, or take it away again.
   var brainOpen = document.getElementById('open-brain');

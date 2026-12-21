@@ -19,6 +19,15 @@
   #bar button:hover { border-color: #a3a7a2; }
   #bar button.go { background: #6cb8a0; color: #10211c; border-color: #6cb8a0; }
   #note { color: #a3a7a2; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pics { display: none; gap: 10px; padding: 8px 10px; border-bottom: 1px solid #3a3c3a; background: #202120;
+          overflow-x: auto; -webkit-user-select: none; user-select: none; }
+  #pics.on { display: flex; }
+  .pic { flex: none; }
+  .pic img { display: block; height: 120px; border-radius: 8px; border: 1px solid #3a3c3a; cursor: pointer; }
+  .pic div { display: flex; gap: 4px; margin-top: 5px; }
+  .pic button { font: inherit; font-size: 11px; font-weight: 600; color: inherit; background: #1b1c1b; border: 1px solid #3a3c3a;
+                border-radius: 6px; padding: 2px 7px; cursor: pointer; }
+  .pic button:hover { border-color: #a3a7a2; }
   #term { flex: 1; min-height: 0; padding: 6px 0 0 8px; }
   #sorry { padding: 20px; line-height: 1.5; }
 </style>
@@ -34,6 +43,7 @@
   <button id="clear" type="button">Clear</button>
   <span id="note">Plain terminal</span>
 </div>
+<div id="pics"></div>
 <div id="term"></div>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"
         integrity="sha384-M169f14mRZOXm3hD/v2Ti0ThIT/RnAQagXA9nlE15yHAtrW19gdePJh/HaTzUOe/" crossorigin="anonymous"></script>
@@ -45,6 +55,7 @@
   function post(message) { window.webkit.messageHandlers.hig.postMessage(message); }
   var box = document.getElementById('term');
   var note = document.getElementById('note');
+  var pics = document.getElementById('pics');
 
   if (typeof Terminal !== 'function' || typeof FitAddon !== 'object') {
     box.id = 'sorry';
@@ -81,6 +92,38 @@
       claudeButton.textContent = on ? 'Stop Claude' : 'Start Claude';
       claudeButton.className = on ? '' : 'go';
       note.textContent = on ? 'Claude is running. Press Stop Claude for the plain terminal.' : 'Plain terminal';
+    },
+    // A picture that was added or taken: shown as a picture, with a button
+    // that hands it to Claude and one that takes it off the strip.
+    picture: function (id, packed) {
+      var one = document.createElement('div');
+      one.className = 'pic';
+      var image = document.createElement('img');
+      image.src = 'data:image/jpeg;base64,' + packed;
+      image.alt = 'Picture ' + id;
+      image.title = 'Click to see it big';
+      image.addEventListener('click', function () { post({ type: 'openPicture', id: id }); });
+      var row = document.createElement('div');
+      var give = document.createElement('button');
+      give.type = 'button';
+      give.textContent = 'Give to Claude';
+      give.addEventListener('click', function () { post({ type: 'givePicture', id: id }); term.focus(); });
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', function () {
+        one.remove();
+        post({ type: 'removePicture', id: id });
+        if (!pics.children.length) pics.className = '';
+        term.focus();
+      });
+      row.appendChild(give);
+      row.appendChild(remove);
+      one.appendChild(image);
+      one.appendChild(row);
+      pics.appendChild(one);
+      pics.className = 'on';
+      pics.scrollLeft = pics.scrollWidth;
     },
     focus: function () { term.focus(); }
   };
