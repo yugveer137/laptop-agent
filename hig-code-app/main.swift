@@ -435,6 +435,68 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     }
 }
 
+// The laptop brain: an AI that lives on this laptop, run by the free Ollama
+// program, so Laptop Agent can answer with no key. Laptop Agent's page can't
+// reach that program by itself, so it asks here and this passes the
+// question on. Only Laptop Agent's own page is answered; a game running
+// inside it is not.
+final class BrainBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private static let home = "http://127.0.0.1:11434"
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, AgentWindow.isAgent(message.frameInfo.request.url),
+              let body = message.body as? [String: Any], let type = body["type"] as? String else {
+            replyHandler(nil, "Not allowed")
+            return
+        }
+        switch type {
+        case "status":
+            // Which AIs are downloaded, if the program is running at all.
+            ask("/api/tags", nil, wait: 4) { answer in
+                let models = (answer?["models"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
+                replyHandler(["running": answer != nil, "models": models], nil)
+            }
+        case "chat":
+            guard let model = body["model"] as? String, let said = body["messages"] as? [[String: Any]] else {
+                replyHandler(nil, "Not a question")
+                return
+            }
+            // Only the parts Ollama needs are passed on.
+            let messages: [[String: Any]] = said.suffix(24).compactMap { one in
+                guard let role = one["role"] as? String, ["system", "user", "assistant"].contains(role),
+                      let content = one["content"] as? String else { return nil }
+                var kept: [String: Any] = ["role": role, "content": content]
+                if let images = one["images"] as? [String], !images.isEmpty { kept["images"] = Array(images.prefix(4)) }
+                return kept
+            }
+            let question: [String: Any] = ["model": model, "messages": messages, "stream": false,
+                                           "options": ["num_predict": 600]]
+            ask("/api/chat", question, wait: 300) { answer in
+                let text = ((answer?["message"] as? [String: Any])?["content"] as? String) ?? ""
+                let fault = answer == nil ? "offline" : (answer?["error"] as? String ?? "")
+                replyHandler(["text": text, "error": fault], nil)
+            }
+        default:
+            replyHandler(nil, "Not known")
+        }
+    }
+
+    private func ask(_ path: String, _ body: [String: Any]?, wait: TimeInterval, done: @escaping ([String: Any]?) -> Void) {
+        guard let url = URL(string: BrainBridge.home + path) else { done(nil); return }
+        var request = URLRequest(url: url, timeoutInterval: wait)
+        if let body = body, let data = try? JSONSerialization.data(withJSONObject: body) {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = data
+        }
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            DispatchQueue.main.async { done(answer) }
+        }.resume()
+    }
+}
+
 // A window showing one page of the Laptop Agent website: Laptop Agent
 // itself, or the Hig Code editor with Laptop Agent's code in it. The page
 // keeps its own login, chats, codes and key inside this app. It needs no
@@ -461,7 +523,9 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
     init(title: String, url: URL, size: NSSize, name: String, whenLoaded: String? = nil) {
         self.whenLoaded = whenLoaded
         let frame = NSRect(origin: .zero, size: size)
-        web = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        config.userContentController.addScriptMessageHandler(BrainBridge(), contentWorld: .page, name: "laptopBrain")
+        web = WKWebView(frame: frame, configuration: config)
         window = NSWindow(contentRect: frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
@@ -499,7 +563,8 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
         decisionHandler(ours ? .grant : .deny)
     }
 
-    private func isAgent(_ url: URL?) -> Bool {
+    private func isAgent(_ url: URL?) -> Bool { AgentWindow.isAgent(url) }
+    static func isAgent(_ url: URL?) -> Bool {
         guard let url = url else { return false }
         return url.scheme == "https" && url.host == AgentWindow.home.host && (url.path == "/laptop-agent" || url.path.hasPrefix("/laptop-agent/"))
     }

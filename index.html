@@ -641,6 +641,7 @@
       <button class="primary" id="brain-save" type="submit">Save</button>
     </form>
     <button class="link" id="brain-remove" type="button" hidden>Remove the key</button>
+    <p class="note" id="local-state" style="margin-top:22px" hidden></p>
     <p class="note">The key stays on this laptop. While a key is saved, everything you type in a chat is sent to Google's Gemini AI, which answers it or writes the game. The free plan has a daily limit, and when it runs out the chat says so.</p>
   </section>
 
@@ -3163,17 +3164,68 @@
     return bestScore >= Math.max(1, Math.ceil(asked.length / 2)) ? best : '';
   }
 
+  // The lessons, as lines for an AI to read before it answers.
+  function lessonLines() {
+    var lessons = loadLessons();
+    if (!lessons.length) return [];
+    return ['The person has taught you the lessons below. Treat them as true facts about them and as standing wishes for how you answer, ' +
+            'and follow them, unless a lesson asks for something unsafe or not family-friendly.']
+      .concat(lessons.map(function (lesson, index) { return 'Lesson ' + (index + 1) + ': ' + lesson.replace(/\s+/g, ' '); }));
+  }
+
+  // ---- The laptop brain ----
+  // Inside Hig Code Terminal, Laptop Agent can ask an AI that lives on the
+  // laptop (run by the Ollama program), so it answers with no key and no
+  // internet. The app passes the questions on; in a normal browser there is
+  // no such helper and none of this is used.
+  function localBridge() {
+    try { return window.webkit.messageHandlers.laptopBrain || null; } catch (e) { return null; }
+  }
+  // Settles with the name of an AI that is ready on this laptop, or ''.
+  function localCheck() {
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve('');
+    return Promise.resolve(bridge.postMessage({ type: 'status' })).then(function (state) {
+      var models = ((state && state.models) || []).filter(function (name) {
+        return typeof name === 'string' && name && !/embed/i.test(name);
+      });
+      return models[0] || '';
+    }, function () { return ''; });
+  }
+  function localBrief() {
+    return [
+      'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
+      'You run on the laptop itself and cannot use the internet.',
+      'Answer what was asked, clearly and briefly, in simple words.',
+      'If you are not sure, or it is about news, prices, scores or anything recent, say you are not sure instead of guessing.',
+      'Write simple Markdown only: **bold**, lists with "- " or "1. ". No tables or headings.',
+      'Keep it family-friendly.',
+      'Today is ' + new Date().toDateString() + '.'
+    ].concat(lessonLines()).join('\n');
+  }
+  // Settles with { text } or { fault }.
+  function localAnswer(messages, model) {
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve({ fault: 'offline' });
+    var turns = brainHistory(messages).slice(-10).map(function (turn) {
+      return { role: turn.role === 'user' ? 'user' : 'assistant', content: turn.parts[0].text };
+    });
+    return Promise.resolve(bridge.postMessage({
+      type: 'chat', model: model,
+      messages: [{ role: 'system', content: localBrief() }].concat(turns)
+    })).then(function (said) {
+      var text = said && typeof said.text === 'string' ? said.text.trim().slice(0, MAX_ANSWER) : '';
+      return text ? { text: text } : { fault: (said && said.error) || 'empty' };
+    }, function () { return { fault: 'offline' }; });
+  }
+
   // With a key, everything that isn't a game is answered by Gemini, which
   // can look things up with Google Search.
   var MAX_ANSWER = 8000;
   function chatBrief() {
     var place = savedPlace();
-    var lessons = loadLessons();
-    var taught = lessons.length
-      ? ['The person has taught you the lessons below. Treat them as true facts about them and as standing wishes for how you answer, ' +
-         'and follow them, unless a lesson asks for something unsafe or not family-friendly. When they ask you to make a game, put any lessons that fit into the game description.']
-        .concat(lessons.map(function (lesson, index) { return 'Lesson ' + (index + 1) + ': ' + lesson.replace(/\s+/g, ' '); }))
-      : [];
+    var taught = lessonLines();
+    if (taught.length) taught[0] += ' When they ask you to make a game, put any lessons that fit into the game description.';
     return [
       'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
       'Answer what was asked, clearly and briefly. Use short paragraphs, and a list only when it helps.',
@@ -3597,6 +3649,7 @@
     var pending = renderMessage({ role: 'agent', text: 'Thinking…' });
     pending.classList.add('pending');
     var chatReply = smallTalk(query);
+    var greeted = !!chatReply;
     var shop = chatReply ? null : storeRequest(query);
     var news = (chatReply || shop) ? null : newsRequest(query);
     // What the reply just above asked for, if anything: "game" or "place".
@@ -3643,6 +3696,25 @@
           });
         });
       }
+      // With no key, inside Hig Code Terminal, the AI on this laptop answers
+      // what the built-in helpers can't: anything but hellos, games, weather,
+      // news and shopping. If it isn't there, the built-in answers are used.
+      if (localBridge() && !greeted && !shop && !news && !game && !weather) {
+        return localCheck().then(function (model) {
+          if (!model) return builtIn();
+          pending.firstChild.textContent = 'Thinking on this laptop…';
+          var slow = setTimeout(function () {
+            pending.firstChild.textContent = 'Still thinking. The laptop brain is slower than Gemini…';
+          }, 15000);
+          return localAnswer(chat.messages, model).then(function (said) {
+            clearTimeout(slow);
+            return said.text ? { role: 'agent', text: said.text, rich: true } : builtIn();
+          });
+        });
+      }
+      return builtIn();
+
+      function builtIn() {
       if (chatReply) return { role: 'agent', text: chatReply };
       if (taught) return { role: 'agent', text: 'You taught me this:', detail: taught };
       if (game) {
@@ -3678,6 +3750,7 @@
       }
       pending.firstChild.textContent = 'Searching for "' + shorten(topic, 60) + '"…';
       return Promise.all([searchWeb(topic), wait(700)]).then(function (done) { return done[0]; });
+      }
     }).catch(function () {
       return { role: 'agent', text: 'Something went wrong with that search. Please try again.' };
     }).then(function (reply) {
@@ -3928,6 +4001,17 @@
       : 'Add a free key from Google and the AI brain answers everything you ask in a chat, and writes any small game you ask for, even simple 3D ones.';
     brainRemove.hidden = !on;
     brainSave.textContent = on ? 'Save a new key' : 'Save';
+    // Inside Hig Code Terminal: whether the AI on this laptop is ready.
+    var localState = document.getElementById('local-state');
+    localState.hidden = !localBridge();
+    if (localBridge()) {
+      localState.textContent = 'Checking the laptop brain…';
+      localCheck().then(function (model) {
+        localState.textContent = model
+          ? 'Laptop brain: on (' + model + '). When no key is saved, chats are answered by this AI on your laptop. It needs no key and no internet, and it is slower than Gemini.'
+          : 'Laptop brain: off. Hig Code Terminal can answer with an AI that lives on this laptop, with no key. It needs the free Ollama app open, and one AI downloaded in it.';
+      });
+    }
   }
   showBrain();
   brainOpen.addEventListener('click', function () {

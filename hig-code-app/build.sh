@@ -38,6 +38,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSCameraUsageDescription</key><string>Hig Code Terminal uses the camera when you press Take picture.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
