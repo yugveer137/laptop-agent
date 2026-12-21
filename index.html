@@ -3368,19 +3368,51 @@
       return models[0] || '';
     }, function () { return ''; });
   }
-  function localBrief() {
+  // What the web says about a topic, as notes for the laptop brain to read
+  // before it answers: the quick answer, the start of the best Wikipedia
+  // page, and the top results. Settles with { notes, items } or null.
+  function lookUp(topic) {
+    if (!topic) return Promise.resolve(null);
+    return searchWeb(topic).then(function (found) {
+      var items = (found.items || []).slice(0, -1);
+      var wiki = items.filter(function (item) { return /^https:\/\/en\.wikipedia\.org\/wiki\//.test(item.url); })[0];
+      var start = !wiki ? Promise.resolve('') :
+        fetchJson('https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=' +
+                  encodeURIComponent(wiki.title) + '&format=json&origin=*').then(function (data) {
+          var pages = (data && data.query && data.query.pages) || {};
+          var page = pages[Object.keys(pages)[0]] || {};
+          return typeof page.extract === 'string' ? page.extract.replace(/\s+/g, ' ').trim().slice(0, 900) : '';
+        }, function () { return ''; });
+      return start.then(function (extract) {
+        var lines = [];
+        if (found.detail) lines.push(found.detail);
+        if (extract) lines.push(wiki.title + ' (Wikipedia): ' + extract);
+        items.slice(0, 4).forEach(function (item) {
+          if (item.snippet && item !== wiki) lines.push(item.title + ': ' + item.snippet);
+        });
+        var notes = lines.join('\n').slice(0, 1500);
+        return notes ? { notes: notes, items: items.slice(0, 3) } : null;
+      });
+    }, function () { return null; });
+  }
+  function localBrief(looked, topic) {
     return [
       'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
-      'You run on the laptop itself and cannot use the internet.',
+      looked
+        ? 'You run on the laptop itself. A web search was just done for you, and what it found is in the notes at the end.'
+        : 'You run on the laptop itself and cannot use the internet right now.',
       'Answer what was asked, clearly and briefly, in simple words.',
-      'If you are not sure, or it is about news, prices, scores or anything recent, say you are not sure instead of guessing.',
+      looked
+        ? 'For facts about the real world, trust the notes over your own memory. If the notes are not about the question, ignore them. If neither the notes nor your memory can answer, say you are not sure instead of guessing.'
+        : 'If you are not sure, or it is about news, prices, scores or anything recent, say you are not sure instead of guessing.',
       'Write simple Markdown only: **bold**, lists with "- " or "1. ". No tables or headings.',
       'Keep it family-friendly.',
       'Today is ' + new Date().toDateString() + '.'
-    ].concat(lessonLines()).join('\n');
+    ].concat(lessonLines())
+     .concat(looked ? ['Notes from a web search for "' + topic + '":', looked.notes] : []).join('\n');
   }
   // Settles with { text } or { fault }.
-  function localAnswer(messages, model, picture) {
+  function localAnswer(messages, model, picture, looked, topic) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve({ fault: 'offline' });
     var turns = brainHistory(messages).slice(-10).map(function (turn) {
@@ -3390,7 +3422,7 @@
     if (picture && newest && newest.role === 'user') newest.images = [picture];
     return Promise.resolve(bridge.postMessage({
       type: 'chat', model: model,
-      messages: [{ role: 'system', content: localBrief() }].concat(turns)
+      messages: [{ role: 'system', content: localBrief(looked, topic) }].concat(turns)
     })).then(function (said) {
       var text = said && typeof said.text === 'string' ? said.text.trim().slice(0, MAX_ANSWER) : '';
       return text ? { text: text } : { fault: (said && said.error) || 'empty' };
@@ -3932,13 +3964,24 @@
       if (localBridge() && (picture || (!greeted && !shop && !news && !game && !weather))) {
         return localCheck().then(function (model) {
           if (!model) return builtIn();
-          pending.firstChild.textContent = picture ? 'Looking at the picture on this laptop…' : 'Thinking on this laptop…';
-          var slow = setTimeout(function () {
-            pending.firstChild.textContent = 'Still thinking. The laptop brain is slower than Gemini…';
-          }, 15000);
-          return localAnswer(chat.messages, model, picture && picture.big).then(function (said) {
-            clearTimeout(slow);
-            return said.text ? { role: 'agent', text: said.text, rich: true } : builtIn();
+          // Plain talk and pictures are answered straight away. Anything
+          // else is looked up on the web first, so it knows the real world.
+          // "how tall is mount everest" is looked up as "mount everest".
+          var about = (picture || justChatting(query)) ? '' : (extractTopic(query) || query)
+            .replace(/^(?:and |so |but |ok |okay )*(?:how|what|whats|what's|who|whos|who's|when|where|why|which)\b(?:\s+\w+){0,2}?\s+(?:is|are|was|were|does|do|did|can|could|will|would|has|have)\s+(?=\S)/i, '')
+            .replace(/[?!.]+$/, '').trim();
+          pending.firstChild.textContent = picture ? 'Looking at the picture on this laptop…'
+            : about ? 'Looking up "' + shorten(about, 60) + '"…' : 'Thinking on this laptop…';
+          return lookUp(about).then(function (looked) {
+            if (about) pending.firstChild.textContent = 'Thinking on this laptop…';
+            var slow = setTimeout(function () {
+              pending.firstChild.textContent = 'Still thinking. The laptop brain is slower than Gemini…';
+            }, 15000);
+            return localAnswer(chat.messages, model, picture && picture.big, looked, about).then(function (said) {
+              clearTimeout(slow);
+              if (!said.text) return builtIn();
+              return { role: 'agent', text: said.text, rich: true, items: looked ? looked.items : undefined };
+            });
           });
         });
       }
@@ -4255,7 +4298,7 @@
       localState.textContent = 'Checking the laptop brain…';
       localCheck().then(function (model) {
         localState.textContent = model
-          ? 'Laptop brain: on (' + model + '). When no key is saved, chats are answered by this AI on your laptop. It needs no key and no internet, and it is slower than Gemini.'
+          ? 'Laptop brain: on (' + model + '). When no key is saved, chats are answered by this AI on your laptop. It needs no key. When the internet is on it looks things up first, and it still answers without it. It is slower than Gemini.'
           : 'Laptop brain: off. Hig Code Terminal can answer with an AI that lives on this laptop, with no key. It needs the free Ollama app open, and one AI downloaded in it.';
       });
     }
