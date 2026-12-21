@@ -470,15 +470,17 @@ final class BrainBridge: NSObject, WKScriptMessageHandlerWithReply {
                 if let images = one["images"] as? [String], !images.isEmpty { kept["images"] = Array(images.prefix(4)) }
                 return kept
             }
+            // A chat answer is kept short. Writing a game needs much more room.
+            let long = body["long"] as? Bool == true
             let question: [String: Any] = ["model": model, "messages": messages, "stream": false,
-                                           "options": ["num_predict": 600]]
+                                           "options": ["num_predict": long ? 3500 : 600]]
             // With a number to answer to, the words are passed to the page
             // as they are written, instead of all at the end.
             if let id = body["stream"] as? Int, let web = message.webView {
                 stream(question, id: id, web: web, done: replyHandler)
                 return
             }
-            ask("/api/chat", question, wait: 300) { answer in
+            ask("/api/chat", question, wait: long ? 900 : 300) { answer in
                 let text = ((answer?["message"] as? [String: Any])?["content"] as? String) ?? ""
                 let fault = answer == nil ? "offline" : (answer?["error"] as? String ?? "")
                 replyHandler(["text": text, "error": fault], nil)

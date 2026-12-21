@@ -3007,7 +3007,7 @@
                    closest.charAt(0).toLowerCase() + closest.slice(1) + '.';
     }
     if ((game.near || game.guess) && !brainKey()) {
-      reply.lines = ['To make any game you ask for, add the free AI brain on the chats page.'];
+      reply.lines = ['To make any game you ask for, turn on the AI brain on the chats page.'];
     }
     if (game.guess) {
       reply.text = 'I don\'t know how to make a "' + shorten(game.wanted, 40) +
@@ -3394,16 +3394,56 @@
   function localBridge() {
     try { return window.webkit.messageHandlers.laptopBrain || null; } catch (e) { return null; }
   }
-  // Settles with the name of an AI that is ready on this laptop, or ''.
-  function localCheck() {
+  // Settles with the names of the AIs that are ready on this laptop.
+  function localModels() {
     var bridge = localBridge();
-    if (!bridge) return Promise.resolve('');
+    if (!bridge) return Promise.resolve([]);
     return Promise.resolve(bridge.postMessage({ type: 'status' })).then(function (state) {
-      var models = ((state && state.models) || []).filter(function (name) {
+      return ((state && state.models) || []).filter(function (name) {
         return typeof name === 'string' && name && !/embed/i.test(name);
       });
-      return models[0] || '';
-    }, function () { return ''; });
+    }, function () { return []; });
+  }
+  function isCoder(name) { return /coder|code/i.test(name); }
+  // The AI for talking: one that isn't made just for writing code, if there is one.
+  function localCheck() {
+    return localModels().then(function (models) {
+      return models.filter(function (name) { return !isCoder(name); })[0] || models[0] || '';
+    });
+  }
+  // The AI for writing games: one made for writing code. '' if there is none.
+  function localCoder() {
+    return localModels().then(function (models) { return models.filter(isCoder)[0] || ''; });
+  }
+  var LOCAL_GAME_BRIEF = [
+    'You write tiny games that run in a web browser.',
+    'Reply with one complete HTML document and nothing else: no explanation and no Markdown.',
+    'Rules:',
+    '- Everything is in the one file, with inline CSS and JavaScript. Use no libraries, images, sounds or links. Draw on a <canvas> with shapes, colours and emoji.',
+    '- Make the canvas fill the window (window.innerWidth and window.innerHeight) with a dark background.',
+    '- Start the game on a click. Use the arrow keys and also the mouse. Show a score, and show "Game over - click to play again" when the player loses.',
+    '- Use requestAnimationFrame for the game loop. Do not use alert, prompt, localStorage or network requests.',
+    '- Keep it short: under 100 lines, no comments. Make sure every variable is defined and it runs without errors.',
+    '- Make an original game. If the request names an existing game, film, show or character, do not use its name or characters: make your own game of that kind.',
+    '- Keep it family-friendly.'
+  ].join('\n');
+  // The laptop's code-writing AI writes a game. Settles with { code } or { fault }.
+  function localWrite(wanted, model, onPiece) {
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve({ fault: 'offline' });
+    var id = nextWriting++;
+    writing[id] = onPiece;
+    return Promise.resolve(bridge.postMessage({
+      type: 'chat', model: model, long: true, stream: id,
+      messages: [{ role: 'system', content: LOCAL_GAME_BRIEF }, { role: 'user', content: 'Make this game: ' + wanted }]
+    })).then(function (said) {
+      delete writing[id];
+      var code = gameCode(said && said.text);
+      return code && code.length <= MAX_CODE ? { code: code } : { fault: 'empty' };
+    }, function () {
+      delete writing[id];
+      return { fault: 'offline' };
+    });
   }
   // What the web says about a topic, as notes for the laptop brain to read
   // before it answers: the quick answer, the start of the best Wikipedia
@@ -4047,6 +4087,28 @@
               }
               return { role: 'agent', text: said.text, rich: true, by: 'laptop', items: looked ? looked.items : undefined };
             });
+          });
+        });
+      }
+      // A game it has no built-in for is written by the laptop's own
+      // code-writing AI, if there is one. This takes a few minutes.
+      if (localBridge() && game && game.kind && (game.guess || game.near) && game.wanted) {
+        return localCoder().then(function (coder) {
+          if (!coder) return builtIn();
+          var name = shorten(game.wanted, 40) + ' game';
+          var letters = 0;
+          pending.firstChild.textContent = 'Writing your ' + name + ' on this laptop. This takes a few minutes…';
+          return localWrite(game.wanted, coder, function (piece) {
+            letters += piece.length;
+            if (pending.parentNode === messagesBox) {
+              pending.firstChild.textContent = 'Writing your ' + name + ' on this laptop… ' + letters +
+                ' letters so far. This takes a few minutes.';
+            }
+          }).then(function (made) {
+            if (!made.code) return builtIn();
+            return { role: 'agent', text: "Here's your " + name + ', written by the AI on this laptop.',
+                     detail: 'Click the game first so the keys work. A small AI wrote it, so it may be broken. If it is, ask again and it will write a new one.',
+                     code: made.code, by: 'laptop' };
           });
         });
       }
