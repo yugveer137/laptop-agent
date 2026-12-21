@@ -83,6 +83,7 @@
       <button type="button" data-new="js">+ JavaScript</button>
       <button type="button" data-new="cpp">+ C++</button>
       <button type="button" id="paste">Paste code</button>
+      <button type="button" id="load-agent">Load Laptop Agent</button>
     </div>
     <p class="note" id="paste-note" role="status">Copy code from anywhere, like Claude, then press &ldquo;Paste code&rdquo;.</p>
   </section>
@@ -159,7 +160,7 @@
   };
   var CODES_KEY = 'higCode.codes';
   var MAX_CODES = 30;
-  var MAX_CODE = 200000;
+  var MAX_CODE = 400000;
   var codes = load(CODES_KEY, []).filter(function (code) {
     return code && KINDS[code.kind] && typeof code.text === 'string' && typeof code.name === 'string';
   }).slice(0, MAX_CODES);
@@ -384,7 +385,7 @@
   var JSCPP_URL = 'https://cdn.jsdelivr.net/gh/felixhao28/JSCPP@76e3534f04abf9c2547aa73ddca275e8935bed38/dist/JSCPP.es5.min.js';
   var WEB_GUARD = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
     'script-src \'unsafe-inline\' https://cdn.jsdelivr.net; style-src \'unsafe-inline\'; img-src data: blob: https:; ' +
-    'media-src data: blob:; font-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+    'media-src data: blob:; font-src data:; connect-src https:; form-action \'none\'; base-uri \'none\'">';
   var RUN_GUARD = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
     'script-src \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' blob: https://cdn.jsdelivr.net; worker-src blob:; ' +
     'connect-src https://cdn.jsdelivr.net; base-uri \'none\'">';
@@ -491,7 +492,9 @@
     showResult(true);
     var code = withPhotos(editor.value);
     frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
+    // A web page may open links in a new tab and read from the web, but
+    // it still can't see this page or anything saved on this site.
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-pointer-lock allow-popups allow-popups-to-escape-sandbox');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('title', 'Result');
     if (current.kind === 'web') {
@@ -574,6 +577,35 @@
       pasteNote.className = 'note';
       pasteNote.textContent = 'Pasted as ' + KINDS[kind].name + '. If that is the wrong kind, make a new code of the right kind and paste there with ⌘V.';
     }).catch(failed);
+  });
+
+  // ---- Laptop Agent ----
+  // Laptop Agent is one web page on this same site, so its code can be
+  // brought in as a web page code and run, read and changed here.
+  $('load-agent').addEventListener('click', function () {
+    var button = this;
+    button.disabled = true;
+    pasteNote.className = 'note';
+    pasteNote.textContent = 'Getting Laptop Agent’s code…';
+    fetch(new URL('../index.html', location.href).href, { cache: 'no-store' }).then(function (response) {
+      if (!response.ok) throw new Error('missing');
+      return response.text();
+    }).then(function (page) {
+      if (!/<title>Laptop Agent<\/title>/.test(page) || page.length > MAX_CODE) throw new Error('wrong');
+      var before = codes.length;
+      newCode('web');
+      if (codes.length === before) { pasteNote.textContent = ''; return; }
+      current.name = 'Laptop Agent' + (codes.some(function (code) { return code !== current && code.name === 'Laptop Agent'; }) ? ' ' + codes.length : '');
+      current.text = page;
+      nameBox.value = current.name;
+      editor.value = page;
+      saveCodes();
+      renderCodes();
+      pasteNote.textContent = 'Laptop Agent’s code is loaded. Press Run to start it here. Inside Hig Code it starts fresh each time: it can’t keep a login, chats or the AI key.';
+    }).catch(function () {
+      pasteNote.className = 'note bad';
+      pasteNote.textContent = 'I couldn’t get Laptop Agent’s code. Check the internet and try again.';
+    }).then(function () { button.disabled = false; });
   });
 
   // ---- Start ----
