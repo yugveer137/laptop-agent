@@ -28,6 +28,7 @@
   <b>Hig Code</b>
   <button class="go" id="claude" type="button">Start Claude</button>
   <button id="picture" type="button">Add picture</button>
+  <button id="camera" type="button">Take picture</button>
   <button id="agent" type="button">Laptop Agent</button>
   <button id="code" type="button">Code</button>
   <button id="clear" type="button">Clear</button>
@@ -91,6 +92,7 @@
     term.focus();
   });
   document.getElementById('picture').addEventListener('click', function () { post({ type: 'picture' }); });
+  document.getElementById('camera').addEventListener('click', function () { post({ type: 'camera' }); });
   document.getElementById('code').addEventListener('click', function () { post({ type: 'code' }); });
   document.getElementById('agent').addEventListener('click', function () { post({ type: 'agent' }); });
   document.getElementById('clear').addEventListener('click', function () {

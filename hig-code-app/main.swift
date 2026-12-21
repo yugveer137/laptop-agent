@@ -7,6 +7,7 @@
 
 import Cocoa
 import WebKit
+import AVFoundation
 import UniformTypeIdentifiers
 
 // One shell, joined to the app by a "pseudo terminal": the shell thinks it
@@ -164,6 +165,18 @@ final class Shell {
     }
 }
 
+// Where pictures made inside the app are kept: ones pasted in and ones
+// taken with the camera. Returns a new file name there, or nil if the folder
+// can't be made.
+func newPictureFile(_ kind: String, _ ending: String) -> URL? {
+    guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+    let folder = support.appendingPathComponent("Hig Code Terminal/Pictures", isDirectory: true)
+    let stamp = DateFormatter()
+    stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+    do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { return nil }
+    return folder.appendingPathComponent("\(kind)-\(stamp.string(from: Date())).\(ending)")
+}
+
 // The terminal's screen. Files dropped on it are handed to the window
 // instead of being opened by the web view.
 final class TermWebView: WKWebView {
@@ -202,6 +215,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     var onClose: ((TerminalWindow) -> Void)?
     var onOpenAgent: (() -> Void)?
     var onOpenCode: (() -> Void)?
+    var onOpenCamera: ((TerminalWindow) -> Void)?
     private var watcher: Timer?
     private var claudeOn = false
 
@@ -285,6 +299,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             toggleClaude()
         case "picture":
             choosePictures()
+        case "camera":
+            onOpenCamera?(self)
         case "agent":
             onOpenAgent?()
         case "code":
@@ -327,15 +343,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         guard board.string(forType: .string) == nil, let image = NSImage(pasteboard: board),
               let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]),
-              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return false }
-        let folder = support.appendingPathComponent("Hig Code Terminal/Pictures", isDirectory: true)
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
-        let file = folder.appendingPathComponent("pasted-\(stamp.string(from: Date())).png")
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try png.write(to: file)
-        } catch { return false }
+              let file = newPictureFile("pasted", "png") else { return false }
+        do { try png.write(to: file) } catch { return false }
         addFiles([file])
         return true
     }
@@ -444,6 +453,15 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
         panel.beginSheetModal(for: window) { answer in completionHandler(answer == .OK ? panel.urls : nil) }
     }
 
+    // The editor's own "Take a picture" may use the camera. Code being run
+    // inside the editor may not: it has no address of its own, so it fails
+    // this check.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let ours = type == .camera && frame.isMainFrame && origin.protocol == "https" && origin.host == AgentWindow.home.host
+        decisionHandler(ours ? .grant : .deny)
+    }
+
     private func isAgent(_ url: URL?) -> Bool {
         guard let url = url else { return false }
         return url.scheme == "https" && url.host == AgentWindow.home.host && (url.path == "/laptop-agent" || url.path.hasPrefix("/laptop-agent/"))
@@ -479,10 +497,128 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
     func windowWillClose(_ notification: Notification) { onClose?() }
 }
 
+// A window showing what the laptop's camera sees, with a button that takes
+// a picture. The picture is saved as a file and handed back, so the terminal
+// can be given its path.
+final class CameraWindow: NSObject, NSWindowDelegate, AVCapturePhotoCaptureDelegate {
+    let window: NSWindow
+    private let session = AVCaptureSession()
+    private let output = AVCapturePhotoOutput()
+    private let queue = DispatchQueue(label: "higcode.camera")
+    private let view = NSView()
+    private let label = NSTextField(labelWithString: "Starting the camera…")
+    private let button = NSButton(title: "Take picture", target: nil, action: nil)
+    private var ready = false
+    var onPicture: ((URL) -> Void)?
+    var onClose: (() -> Void)?
+
+    override init() {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 532)
+        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        super.init()
+        let content = NSView(frame: frame)
+        view.frame = NSRect(x: 0, y: 52, width: 640, height: 480)
+        view.autoresizingMask = [.width, .height]
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        content.addSubview(view)
+        button.frame = NSRect(x: 508, y: 10, width: 120, height: 32)
+        button.autoresizingMask = [.minXMargin]
+        button.bezelStyle = .rounded
+        button.keyEquivalent = "\r"
+        button.target = self
+        button.action = #selector(take(_:))
+        button.isEnabled = false
+        content.addSubview(button)
+        label.frame = NSRect(x: 14, y: 8, width: 484, height: 34)
+        label.autoresizingMask = [.width]
+        label.textColor = .secondaryLabelColor
+        label.maximumNumberOfLines = 2
+        label.lineBreakMode = .byWordWrapping
+        content.addSubview(label)
+        window.title = "Take a picture"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = content
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.setFrameAutosaveName("HigCodeCamera")
+        if window.frame.origin == .zero { window.center() }
+
+        // macOS asks the person once whether this app may use the camera.
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            start()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
+                DispatchQueue.main.async { if allowed { self?.start() } else { self?.refused() } }
+            }
+        default:
+            refused()
+        }
+    }
+
+    private func refused() {
+        label.stringValue = "Hig Code isn't allowed to use the camera. Turn it on in System Settings, Privacy & Security, Camera."
+    }
+
+    private func start() {
+        guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input), session.canAddOutput(output) else {
+            label.stringValue = "No camera was found on this laptop."
+            return
+        }
+        session.sessionPreset = .photo
+        session.addInput(input)
+        session.addOutput(output)
+        let preview = AVCaptureVideoPreviewLayer(session: session)
+        preview.videoGravity = .resizeAspect
+        preview.frame = view.bounds
+        preview.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        view.layer?.addSublayer(preview)
+        let session = self.session
+        queue.async { [weak self] in
+            session.startRunning()
+            DispatchQueue.main.async {
+                self?.ready = true
+                self?.button.isEnabled = true
+                self?.label.stringValue = "Press Take picture, or the Return key."
+            }
+        }
+    }
+
+    @objc private func take(_ sender: Any?) {
+        guard ready else { return }
+        button.isEnabled = false
+        output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let data = error == nil ? photo.fileDataRepresentation() : nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.button.isEnabled = true
+            guard let data = data, let file = newPictureFile("camera", "jpg"), (try? data.write(to: file)) != nil else {
+                self.label.stringValue = "The picture couldn't be taken. Try again."
+                return
+            }
+            self.label.stringValue = "Picture taken. Its file is typed into the terminal."
+            self.onPicture?(file)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let session = self.session
+        queue.async { session.stopRunning() }
+        onClose?()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [TerminalWindow] = []
     private var agent: AgentWindow?
     private var code: AgentWindow?
+    private var camera: CameraWindow?
     private var page = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -502,6 +638,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         one.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
         one.onOpenCode = { [weak self] in self?.openCode(nil) }
+        one.onOpenCamera = { [weak self] term in self?.openCamera(for: term) }
         if let last = windows.last {
             let origin = last.window.frame.origin
             one.window.setFrameOrigin(NSPoint(x: origin.x + 26, y: origin.y - 26))
@@ -533,6 +670,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             code = one
         }
         code?.window.makeKeyAndOrderFront(nil)
+    }
+
+    // The camera window. A picture taken there goes to the terminal window
+    // that asked for it.
+    func openCamera(for term: TerminalWindow) {
+        if camera == nil {
+            let one = CameraWindow()
+            one.onClose = { [weak self] in self?.camera = nil }
+            camera = one
+        }
+        camera?.onPicture = { [weak term] file in term?.addFiles([file]) }
+        camera?.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func takePicture(_ sender: Any?) {
+        if let term = windows.first(where: { $0.window.isKeyWindow }) ?? windows.last { openCamera(for: term) }
     }
 
     @objc func addPicture(_ sender: Any?) {
@@ -573,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Window", #selector(newWindow(_:)), "n", target: self),
             item("Start or Stop Claude", #selector(startClaude(_:)), "", target: self),
             item("Add Picture…", #selector(addPicture(_:)), "o", target: self),
+            item("Take Picture…", #selector(takePicture(_:)), "p", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             item("Open Laptop Agent Code", #selector(openCode(_:)), "e", target: self),
             .separator(),

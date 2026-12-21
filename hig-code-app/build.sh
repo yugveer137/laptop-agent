@@ -8,7 +8,7 @@ APP="build/Hig Code Terminal.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/HigCode" -framework Cocoa -framework WebKit
+swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/HigCode" -framework Cocoa -framework WebKit -framework AVFoundation
 cp term.html "$APP/Contents/Resources/term.html"
 
 # The app icon, in the sizes macOS wants, made from the one big picture.
@@ -38,6 +38,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>Hig Code Terminal uses the camera when you press Take picture.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>
