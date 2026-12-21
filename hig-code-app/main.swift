@@ -201,6 +201,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     private let page: String
     var onClose: ((TerminalWindow) -> Void)?
     var onOpenAgent: (() -> Void)?
+    var onOpenCode: (() -> Void)?
     private var watcher: Timer?
     private var claudeOn = false
 
@@ -286,6 +287,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             choosePictures()
         case "agent":
             onOpenAgent?()
+        case "code":
+            onOpenCode?()
         default:
             break
         }
@@ -386,29 +389,59 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     }
 }
 
-// Laptop Agent in a window of its own. It is the same page as on the web,
-// and it keeps its own login, chats and key inside this app. It needs no
+// A window showing one page of the Laptop Agent website: Laptop Agent
+// itself, or the Hig Code editor with Laptop Agent's code in it. The page
+// keeps its own login, chats, codes and key inside this app. It needs no
 // shell and no Claude.
 final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     static let home = URL(string: "https://yugveer137.github.io/laptop-agent/")!
+    static let editor = URL(string: "https://yugveer137.github.io/laptop-agent/hig-code/")!
+    // Run in the editor once it has loaded: opens the Laptop Agent code if
+    // it is already there, and fetches it if it isn't.
+    static let showAgentCode = """
+        (function () {
+          var saved = Array.prototype.filter.call(document.querySelectorAll('.codes .open'), function (one) {
+            return /Laptop Agent/.test(one.textContent);
+          })[0];
+          var load = document.getElementById('load-agent');
+          if (saved) saved.click(); else if (load) load.click();
+        })()
+        """
     let window: NSWindow
     private let web: WKWebView
+    private let whenLoaded: String?
     var onClose: (() -> Void)?
 
-    override init() {
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 560, height: 760), configuration: WKWebViewConfiguration())
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
+    init(title: String, url: URL, size: NSSize, name: String, whenLoaded: String? = nil) {
+        self.whenLoaded = whenLoaded
+        let frame = NSRect(origin: .zero, size: size)
+        web = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
+        window = NSWindow(contentRect: frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self
-        window.title = "Laptop Agent"
+        window.title = title
+        window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = web
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setFrameAutosaveName("HigCodeLaptopAgent")
+        window.setFrameAutosaveName(name)
         if window.frame.origin == .zero { window.center() }
-        web.load(URLRequest(url: AgentWindow.home))
+        web.load(URLRequest(url: url))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let script = whenLoaded, isAgent(webView.url) { webView.evaluateJavaScript(script, completionHandler: nil) }
+    }
+
+    // "Add a picture from a file" in the editor asks for a file this way.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { answer in completionHandler(answer == .OK ? panel.urls : nil) }
     }
 
     private func isAgent(_ url: URL?) -> Bool {
@@ -441,7 +474,7 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
         return nil
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        webView.loadHTMLString("<body style='background:#1b1c1b;color:#f2f3f1;font:15px -apple-system,sans-serif;padding:24px;line-height:1.5'>Laptop Agent couldn't open. It needs the internet. Check the internet, then close this window and open Laptop Agent again.</body>", baseURL: nil)
+        webView.loadHTMLString("<body style='background:#1b1c1b;color:#f2f3f1;font:15px -apple-system,sans-serif;padding:24px;line-height:1.5'>Laptop Agent couldn't open. It needs the internet. Check the internet, then close this window and open it again.</body>", baseURL: nil)
     }
     func windowWillClose(_ notification: Notification) { onClose?() }
 }
@@ -449,6 +482,7 @@ final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUID
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [TerminalWindow] = []
     private var agent: AgentWindow?
+    private var code: AgentWindow?
     private var page = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -467,6 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let one = TerminalWindow(page: page)
         one.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
+        one.onOpenCode = { [weak self] in self?.openCode(nil) }
         if let last = windows.last {
             let origin = last.window.frame.origin
             one.window.setFrameOrigin(NSPoint(x: origin.x + 26, y: origin.y - 26))
@@ -481,11 +516,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openAgent(_ sender: Any?) {
         if agent == nil {
-            let one = AgentWindow()
+            let one = AgentWindow(title: "Laptop Agent", url: AgentWindow.home, size: NSSize(width: 560, height: 760),
+                                  name: "HigCodeLaptopAgent")
             one.onClose = { [weak self] in self?.agent = nil }
             agent = one
         }
         agent?.window.makeKeyAndOrderFront(nil)
+    }
+
+    // Laptop Agent's code, in the Hig Code editor, to read and change.
+    @objc func openCode(_ sender: Any?) {
+        if code == nil {
+            let one = AgentWindow(title: "Laptop Agent code", url: AgentWindow.editor, size: NSSize(width: 1180, height: 780),
+                                  name: "HigCodeLaptopAgentCode", whenLoaded: AgentWindow.showAgentCode)
+            one.onClose = { [weak self] in self?.code = nil }
+            code = one
+        }
+        code?.window.makeKeyAndOrderFront(nil)
     }
 
     @objc func addPicture(_ sender: Any?) {
@@ -527,6 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Start or Stop Claude", #selector(startClaude(_:)), "", target: self),
             item("Add Picture…", #selector(addPicture(_:)), "o", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
+            item("Open Laptop Agent Code", #selector(openCode(_:)), "e", target: self),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w")
         ])
