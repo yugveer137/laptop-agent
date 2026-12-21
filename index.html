@@ -696,9 +696,11 @@
       <p class="error" id="brain-error" role="alert"></p>
       <button class="primary" id="brain-save" type="submit">Save</button>
     </form>
-    <button class="link" id="brain-remove" type="button" hidden>Remove the key</button>
+    <button class="secondary" id="brain-pause" type="button" style="margin-top:14px" hidden>Turn the key off (keep it saved)</button>
+    <button class="primary" id="brain-resume" type="button" style="margin-top:14px" hidden>Turn the key back on</button>
+    <button class="link" id="brain-remove" type="button" hidden>Remove the key for good</button>
     <p class="note" id="local-state" style="margin-top:22px" hidden></p>
-    <p class="note">The key stays on this laptop. While a key is saved, everything you type in a chat is sent to Google's Gemini AI, which answers it or writes the game. The free plan has a daily limit, and when it runs out the chat says so.</p>
+    <p class="note">The key stays on this laptop. While a key is saved and turned on, everything you type in a chat is sent to Google's Gemini AI, which answers it or writes the game. The free plan has a daily limit, and when it runs out the chat says so.</p>
   </section>
 
   <!-- 5. A chat. For now it can only search the web: there is no AI model behind it yet. -->
@@ -3123,6 +3125,7 @@
       try {
         localStorage.setItem(BRAIN_KEY, key);
         localStorage.setItem(BRAIN_MODELS, JSON.stringify(picked));
+        localStorage.removeItem(BRAIN_OFF);
       } catch (e) { return 'other'; }
       return '';
     });
@@ -4283,13 +4286,26 @@
   var brainError = document.getElementById('brain-error');
   var brainSave = document.getElementById('brain-save');
   var brainRemove = document.getElementById('brain-remove');
+  // A key that is turned off is kept here, out of use, until it is turned
+  // back on. While it is here nothing is sent to Google.
+  var BRAIN_OFF = 'laptopAgent.brainKeyOff';
+  function keptKey() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(BRAIN_OFF) || 'null');
+      return kept && typeof kept.key === 'string' && kept.key ? kept : null;
+    } catch (e) { return null; }
+  }
   function showBrain() {
     var on = !!brainKey();
-    brainOpen.textContent = on ? 'AI brain: on' : 'Add a free AI brain';
+    var kept = !on && !!keptKey();
+    brainOpen.textContent = on ? 'AI brain: on' : kept ? 'AI brain: off (key saved)' : 'Add a free AI brain';
     brainState.textContent = on
       ? 'The AI brain is on. It answers everything you ask in a chat, and writes any small game you ask for, even a simple 3D one.'
+      : kept ? 'The AI brain is off. Your key is still saved on this laptop, and nothing is sent to Google while it is off. Turn it back on whenever you like.'
       : 'Add a free key from Google and the AI brain answers everything you ask in a chat, and writes any small game you ask for, even simple 3D ones.';
-    brainRemove.hidden = !on;
+    document.getElementById('brain-pause').hidden = !on;
+    document.getElementById('brain-resume').hidden = !kept;
+    brainRemove.hidden = !on && !kept;
     brainSave.textContent = on ? 'Save a new key' : 'Save';
     // Inside Hig Code Terminal: whether the AI on this laptop is ready.
     var localState = document.getElementById('local-state');
@@ -4338,6 +4354,28 @@
     try {
       localStorage.removeItem(BRAIN_KEY);
       localStorage.removeItem(BRAIN_MODELS);
+      localStorage.removeItem(BRAIN_OFF);
+    } catch (e) {}
+    showBrain();
+  });
+  // Off: the key is put away, so chats stop using it. On: it comes back.
+  document.getElementById('brain-pause').addEventListener('click', function () {
+    var key = brainKey();
+    if (!key) return;
+    try {
+      localStorage.setItem(BRAIN_OFF, JSON.stringify({ key: key, models: localStorage.getItem(BRAIN_MODELS) || '[]' }));
+      localStorage.removeItem(BRAIN_KEY);
+      localStorage.removeItem(BRAIN_MODELS);
+    } catch (e) {}
+    showBrain();
+  });
+  document.getElementById('brain-resume').addEventListener('click', function () {
+    var kept = keptKey();
+    if (!kept) return;
+    try {
+      localStorage.setItem(BRAIN_KEY, kept.key);
+      localStorage.setItem(BRAIN_MODELS, typeof kept.models === 'string' ? kept.models : '[]');
+      localStorage.removeItem(BRAIN_OFF);
     } catch (e) {}
     showBrain();
   });
