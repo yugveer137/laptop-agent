@@ -30,7 +30,7 @@
   <button id="picture" type="button">Add picture</button>
   <button id="agent" type="button">Laptop Agent</button>
   <button id="clear" type="button">Clear</button>
-  <span id="note"></span>
+  <span id="note">Plain terminal</span>
 </div>
 <div id="term"></div>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"
@@ -74,11 +74,19 @@
       term.write(bytes);
     },
     note: function (text) { note.textContent = text; },
+    // Told by the app whenever Claude starts or stops in this window.
+    claude: function (on) {
+      claudeButton.textContent = on ? 'Stop Claude' : 'Start Claude';
+      claudeButton.className = on ? '' : 'go';
+      note.textContent = on ? 'Claude is running. Press Stop Claude for the plain terminal.' : 'Plain terminal';
+    },
     focus: function () { term.focus(); }
   };
 
-  document.getElementById('claude').addEventListener('click', function () {
-    post({ type: 'input', data: 'claude\r' });
+  var claudeButton = document.getElementById('claude');
+  claudeButton.addEventListener('click', function () {
+    note.textContent = '';
+    post({ type: 'claude' });
     term.focus();
   });
   document.getElementById('picture').addEventListener('click', function () { post({ type: 'picture' }); });

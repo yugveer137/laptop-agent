@@ -125,6 +125,30 @@ final class Shell {
         _ = ioctl(master, TIOCSWINSZ, &size)
     }
 
+    // The program the shell is running in this terminal, if any: its
+    // process id and the path of its file. Claude is preferred if there
+    // are several.
+    func foreground() -> (pid: pid_t, path: String)? {
+        guard pid != 0 else { return nil }
+        var children = [pid_t](repeating: 0, count: 64)
+        let got = proc_listchildpids(pid, &children, Int32(children.count * MemoryLayout<pid_t>.size))
+        var found: (pid: pid_t, path: String)?
+        for child in children.prefix(Int(max(0, min(got, Int32(children.count))))) where child > 0 {
+            var buffer = [CChar](repeating: 0, count: 4096)
+            let length = proc_pidpath(child, &buffer, UInt32(buffer.count))
+            let path = length > 0 ? String(cString: buffer) : ""
+            if path.lowercased().contains("claude") { return (child, path) }
+            if found == nil { found = (child, path) }
+        }
+        return found
+    }
+
+    // Asks that program to finish, which hands the terminal back to the
+    // shell.
+    func endForeground() {
+        if let front = foreground() { kill(front.pid, SIGTERM) }
+    }
+
     // When a program prints faster than the screen can draw, reading waits.
     func pause(_ on: Bool) {
         guard let reader = reader, on != paused else { return }
@@ -177,6 +201,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     private let page: String
     var onClose: ((TerminalWindow) -> Void)?
     var onOpenAgent: (() -> Void)?
+    private var watcher: Timer?
+    private var claudeOn = false
 
     init(page: String) {
         self.page = page
@@ -205,6 +231,31 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             self?.show(Data("\r\n[The shell ended. Press any key to start a new one.]\r\n".utf8))
         }
         web.loadHTMLString(page, baseURL: nil)
+        // Keeps the Claude button honest: it shows whether Claude is the
+        // program running in this window right now.
+        watcher = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.checkClaude() }
+    }
+
+    private func checkClaude() {
+        let on = shell.foreground().map { $0.path.lowercased().contains("claude") } ?? false
+        if on == claudeOn { return }
+        claudeOn = on
+        web.evaluateJavaScript("window.hig && hig.claude(\(on))", completionHandler: nil)
+    }
+
+    // Starts Claude, or, if Claude is running here, stops it and goes back
+    // to the plain terminal.
+    func toggleClaude() {
+        if let front = shell.foreground() {
+            if front.path.lowercased().contains("claude") {
+                shell.endForeground()
+            } else {
+                web.evaluateJavaScript("hig.note('Another program is running here. Finish it first, or open a new window with ⌘N.')", completionHandler: nil)
+            }
+        } else {
+            typeIn("claude\r")
+        }
+        web.evaluateJavaScript("hig.focus()", completionHandler: nil)
     }
 
     // Only the app's own page is ever shown: nothing in the terminal can
@@ -229,6 +280,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         case "binary":
             guard let text = body["data"] as? String, shell.running else { return }
             shell.write(Data(text.unicodeScalars.map { UInt8(truncatingIfNeeded: $0.value) }))
+        case "claude":
+            toggleClaude()
         case "picture":
             choosePictures()
         case "agent":
@@ -293,6 +346,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     // Output is handed to the screen one batch at a time.
     private func show(_ data: Data) {
         waiting.append(data)
+        // Programs print when they start and stop, so this is also a good
+        // moment to see whether Claude is the one running.
+        checkClaude()
         if waiting.count > 1_000_000 { shell.pause(true) }
         draw()
     }
@@ -316,10 +372,12 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
 
     func windowDidBecomeKey(_ notification: Notification) {
         window.makeFirstResponder(web)
+        checkClaude()
         web.evaluateJavaScript("window.hig && hig.focus()", completionHandler: nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        watcher?.invalidate()
         shell.onData = nil
         shell.onEnd = nil
         shell.stop()
@@ -418,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func startClaude(_ sender: Any?) {
-        windows.first { $0.window.isKeyWindow }?.typeIn("claude\r")
+        (windows.first { $0.window.isKeyWindow } ?? windows.last)?.toggleClaude()
     }
 
     @objc func openAgent(_ sender: Any?) {
@@ -466,7 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         add("Shell", [
             item("New Window", #selector(newWindow(_:)), "n", target: self),
-            item("Start Claude", #selector(startClaude(_:)), "", target: self),
+            item("Start or Stop Claude", #selector(startClaude(_:)), "", target: self),
             item("Add Picture…", #selector(addPicture(_:)), "o", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             .separator(),
