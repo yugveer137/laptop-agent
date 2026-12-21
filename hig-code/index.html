@@ -31,6 +31,7 @@
   header h1 { margin: 0; font-size: 20px; flex: 1; }
   .layout { display: grid; grid-template-columns: 210px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px; }
   @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  @media (min-width: 901px) { .layout.no-result #code-panel { grid-column: 2 / -1; } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
   .panel h2 { margin: 0 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -72,7 +73,7 @@
   <h1>Hig Code</h1>
 </header>
 
-<div class="layout">
+<div class="layout no-result" id="layout">
   <section class="panel" aria-label="My codes">
     <h2>My codes</h2>
     <ul class="codes" id="codes"></ul>
@@ -86,7 +87,7 @@
     <p class="note" id="paste-note" role="status">Copy code from anywhere, like Claude, then press &ldquo;Paste code&rdquo;.</p>
   </section>
 
-  <section class="panel" aria-label="Code">
+  <section class="panel" id="code-panel" aria-label="Code">
     <div class="row">
       <input id="name" type="text" maxlength="40" aria-label="Name of this code">
       <span id="kind"></span>
@@ -100,8 +101,11 @@
     </div>
   </section>
 
-  <section class="panel" aria-label="What the code does">
-    <h2 id="stage-title">Result</h2>
+  <section class="panel" id="result-panel" aria-label="What the code does" hidden>
+    <div class="row" style="justify-content: space-between">
+      <h2 id="stage-title" style="margin: 0">Result</h2>
+      <button class="plain" id="close-result" type="button">Close</button>
+    </div>
     <div id="stage"><pre id="console"></pre></div>
   </section>
 
@@ -446,10 +450,17 @@
   var frame = null;
   var job = null;
   var MAX_LINES = 2000;
+  // The Result box is only there while there is something to show: it
+  // comes up on Run and goes away with Close, leaving the room to the code.
+  function showResult(on) {
+    $('result-panel').hidden = !on;
+    $('layout').classList.toggle('no-result', !on);
+  }
   function clearConsole() {
     consoleBox.textContent = '';
     consoleBox.hidden = false;
     if (frame) { stage.removeChild(frame); frame = null; }
+    showResult(false);
   }
   function print(text, bad) {
     if (consoleBox.childNodes.length >= MAX_LINES) {
@@ -479,6 +490,7 @@
     if (!current) return;
     stopRun();
     consoleBox.textContent = '';
+    showResult(true);
     var code = withPhotos(editor.value);
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
@@ -515,6 +527,11 @@
     }
   });
   $('run').addEventListener('click', run);
+  $('close-result').addEventListener('click', function () {
+    stopRun();
+    clearConsole();
+    statusLine.textContent = '';
+  });
   $('stop').addEventListener('click', function () {
     stopRun();
     statusLine.textContent = 'Stopped.';
