@@ -96,7 +96,6 @@
     <div class="row" style="margin-top: 8px">
       <button class="go" id="run" type="button">Run</button>
       <button id="stop" type="button" disabled>Stop</button>
-      <button id="send" type="button">Send to Laptop Agent</button>
       <span id="status" role="status"></span>
     </div>
   </section>
@@ -190,7 +189,6 @@
     nameBox.value = code.name;
     editor.value = code.text;
     $('kind').textContent = KINDS[code.kind].name;
-    $('send').hidden = code.kind !== 'web';
     statusLine.textContent = code.kind === 'cpp'
       ? 'C++ here is a small version for learning. Write “using namespace std;” and use cout. Big C++ programs may not run.' : '';
     clearConsole();
@@ -576,45 +574,6 @@
       pasteNote.className = 'note';
       pasteNote.textContent = 'Pasted as ' + KINDS[kind].name + '. If that is the wrong kind, make a new code of the right kind and paste there with ⌘V.';
     }).catch(failed);
-  });
-
-  // ---- Sending a page or game to Laptop Agent ----
-  // The code is packed onto the end of Laptop Agent's address, after the
-  // "#", which stays in this browser. Laptop Agent asks before adding it.
-  var MAX_SEND = 80000;
-  function pack(parcel) {
-    var bytes = new TextEncoder().encode(JSON.stringify(parcel));
-    function asText(buffer, tag) {
-      var view = new Uint8Array(buffer);
-      var binary = '';
-      for (var i = 0; i < view.length; i += 8192) {
-        binary += String.fromCharCode.apply(null, view.subarray(i, i + 8192));
-      }
-      return tag + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    }
-    if (typeof CompressionStream !== 'function') return Promise.resolve(asText(bytes, 'j.'));
-    return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
-      .then(function (zipped) { return asText(zipped, 'z.'); })
-      .catch(function () { return asText(bytes, 'j.'); });
-  }
-  $('send').addEventListener('click', function () {
-    if (!current || current.kind !== 'web') return;
-    var page = withPhotos(editor.value);
-    if (!/<html[\s>]/i.test(page) || !/<\/html>/i.test(page)) {
-      statusLine.textContent = 'Laptop Agent needs a whole page: it has to start with <html> and end with </html>.';
-      return;
-    }
-    if (page.length > MAX_SEND) {
-      statusLine.textContent = 'This page is too big for Laptop Agent' + (page !== editor.value ? ', mostly because of its pictures' : '') + '. Make it smaller first.';
-      return;
-    }
-    // The tab is opened straight away, so the browser doesn't block it.
-    var tab = window.open('about:blank', '_blank');
-    pack({ name: current.name, code: page }).then(function (packed) {
-      var address = new URL('../#code=' + packed, location.href).href;
-      if (tab) tab.location.replace(address); else location.href = address;
-      statusLine.textContent = 'Sent. Laptop Agent asks you before it adds it.';
-    });
   });
 
   // ---- Start ----

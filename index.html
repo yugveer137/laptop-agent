@@ -538,7 +538,7 @@
 
   <!-- 4. Chats (after login) -->
   <section class="screen" id="screen-import" hidden>
-    <h1 tabindex="-1" id="import-title">Copy your chats here?</h1>
+    <h1 tabindex="-1">Copy your chats here?</h1>
     <p class="lede" id="import-what"></p>
     <button class="primary" id="import-yes" type="button">Copy them</button>
     <button class="link" id="import-no" type="button">No thanks</button>
@@ -3944,8 +3944,6 @@
       document.getElementById('import-what').textContent =
         incoming.length + (incoming.length === 1 ? ' chat' : ' chats') + ' for ' + email +
         ' will be added to this browser. Chats already here are kept.';
-      document.getElementById('import-title').textContent = 'Copy your chats here?';
-      document.getElementById('import-yes').textContent = 'Copy them';
       document.getElementById('import-no').onclick = backToStart;
       document.getElementById('import-yes').onclick = function () { acceptAccount(email, incoming, parcel.place); };
       show('import');
@@ -3953,46 +3951,6 @@
   }
   window.addEventListener('hashchange', importIfAsked);
   importIfAsked();
-
-  // Hig Code, the coding app, can send one web page or game here, packed on
-  // the end of the address the same way. It becomes a new chat with the
-  // game in it, and only after a yes, so a link from someone else can't
-  // quietly add one. It runs in the same locked box as every other game.
-  function codeIfAsked() {
-    if (location.hash.indexOf('#code=') !== 0) return;
-    var packed = location.hash.slice('#code='.length);
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-    if (location.hash) { try { location.hash = ''; } catch (e) {} }
-    if (packed.length > MAX_PACKED) return;
-    Promise.resolve().then(function () { return unpackParcel(packed); }).then(function (parcel) {
-      var code = parcel && typeof parcel.code === 'string' && parcel.code.length <= MAX_CODE ? gameCode(parcel.code) : '';
-      if (!code) return;
-      var name = String(parcel.name || '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME) || 'Hig Code page';
-      var email = recall();
-      document.getElementById('import-title').textContent = 'Add this from Hig Code?';
-      document.getElementById('import-what').textContent = email
-        ? '“' + name + '” will be added as a new chat, where you can open it. Only say yes if you just sent it from Hig Code.'
-        : 'Log in first, then send “' + name + '” from Hig Code again.';
-      document.getElementById('import-yes').textContent = email ? 'Add it' : 'OK';
-      document.getElementById('import-no').onclick = backToStart;
-      document.getElementById('import-yes').onclick = function () {
-        if (!email) { backToStart(); return; }
-        currentEmail = email;
-        chats = loadChats();
-        var number = chats.reduce(function (max, chat) { return Math.max(max, chat.id); }, 0) + 1;
-        var chat = { id: number, name: name, messages: [{
-          role: 'agent', text: 'Here is “' + name + '”, sent from Hig Code.',
-          detail: 'Click it first so the keys work.', code: code }] };
-        chats.push(chat);
-        saveChats();
-        finishLogin(email);
-        openChat(chat);
-      };
-      show('import');
-    }).catch(function () { /* not something this page understands */ });
-  }
-  window.addEventListener('hashchange', codeIfAsked);
-  codeIfAsked();
 
   var saved = recall();
   if (saved) {
