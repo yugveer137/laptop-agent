@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Only the terminal display library may load, and only from one address.
+     Each file is also checked against a fingerprint, so a changed file is refused. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdn.jsdelivr.net; font-src data:; img-src data:">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css"
+      integrity="sha384-8Xk9wy/gzEDUKrXtrmCFa2bBuK3BpjpDuL/p0SeKQX19Khl/M+lHOgD/CyYf7efP" crossorigin="anonymous">
+<style>
+  html, body { height: 100%; margin: 0; background: #1b1c1b; color: #f2f3f1; overflow: hidden;
+               font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #3a3c3a;
+         background: #252625; -webkit-user-select: none; user-select: none; }
+  #bar b { margin-right: 6px; }
+  #bar button { font: inherit; color: inherit; background: #1b1c1b; border: 1px solid #3a3c3a; border-radius: 7px;
+                padding: 4px 10px; font-weight: 600; cursor: pointer; }
+  #bar button:hover { border-color: #a3a7a2; }
+  #bar button.go { background: #6cb8a0; color: #10211c; border-color: #6cb8a0; }
+  #note { color: #a3a7a2; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #term { flex: 1; min-height: 0; padding: 6px 0 0 8px; }
+  #sorry { padding: 20px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>Hig Code</b>
+  <button class="go" id="claude" type="button">Start Claude</button>
+  <button id="clear" type="button">Clear</button>
+  <span id="note"></span>
+</div>
+<div id="term"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"
+        integrity="sha384-M169f14mRZOXm3hD/v2Ti0ThIT/RnAQagXA9nlE15yHAtrW19gdePJh/HaTzUOe/" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"
+        integrity="sha384-iF+jqbuti4XlB64clWgFWYEscb+UnSRv3VgVikGYZu+otNFnSHr7y7NcKfBnGizn" crossorigin="anonymous"></script>
+<script>
+(function () {
+  'use strict';
+  function post(message) { window.webkit.messageHandlers.hig.postMessage(message); }
+  var box = document.getElementById('term');
+  var note = document.getElementById('note');
+
+  if (typeof Terminal !== 'function' || typeof FitAddon !== 'object') {
+    box.id = 'sorry';
+    box.textContent = "Hig Code couldn't load its terminal screen. It needs the internet to open. Check the internet, then quit Hig Code and open it again.";
+    return;
+  }
+
+  var term = new Terminal({
+    fontFamily: 'Menlo, Monaco, monospace', fontSize: 13, cursorBlink: true, scrollback: 10000,
+    macOptionIsMeta: true,
+    theme: { background: '#1b1c1b', foreground: '#f2f3f1', cursor: '#6cb8a0', selectionBackground: '#3f6d60' }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(box);
+  fit.fit();
+
+  // What is typed goes to the shell; what the shell prints comes back.
+  term.onData(function (text) { post({ type: 'input', data: text }); });
+  term.onBinary(function (bytes) { post({ type: 'binary', data: bytes }); });
+  term.onResize(function (size) { post({ type: 'resize', cols: size.cols, rows: size.rows }); });
+  new ResizeObserver(function () { fit.fit(); }).observe(box);
+
+  window.hig = {
+    write: function (packed) {
+      var binary = atob(packed);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      term.write(bytes);
+    },
+    note: function (text) { note.textContent = text; },
+    focus: function () { term.focus(); }
+  };
+
+  document.getElementById('claude').addEventListener('click', function () {
+    post({ type: 'input', data: 'claude\r' });
+    term.focus();
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    term.clear();
+    term.focus();
+  });
+
+  term.focus();
+  post({ type: 'ready', cols: term.cols, rows: term.rows });
+}());
+</script>
+</body>
+</html>
