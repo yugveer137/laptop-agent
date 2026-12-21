@@ -7,6 +7,7 @@
 
 import Cocoa
 import WebKit
+import UniformTypeIdentifiers
 
 // One shell, joined to the app by a "pseudo terminal": the shell thinks it
 // is talking to a real terminal, and the app reads and writes the other end.
@@ -139,6 +140,24 @@ final class Shell {
     }
 }
 
+// The terminal's screen. Files dropped on it are handed to the window
+// instead of being opened by the web view.
+final class TermWebView: WKWebView {
+    var onFiles: (([URL]) -> Void)?
+    private func files(_ sender: NSDraggingInfo) -> [URL] {
+        (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { files(sender).isEmpty ? [] : .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { files(sender).isEmpty ? [] : .copy }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { !files(sender).isEmpty }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let dropped = files(sender)
+        if dropped.isEmpty { return false }
+        onFiles?(dropped)
+        return true
+    }
+}
+
 // Passes messages from the screen to its window without keeping the window
 // alive after it closes.
 final class Bridge: NSObject, WKScriptMessageHandler {
@@ -150,24 +169,27 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
 final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     let window: NSWindow
-    private let web: WKWebView
+    private let web: TermWebView
     private let shell = Shell()
     private var waiting = Data()
     private var drawing = false
     private var size = (cols: 80, rows: 24)
     private let page: String
     var onClose: ((TerminalWindow) -> Void)?
+    var onOpenAgent: (() -> Void)?
 
     init(page: String) {
         self.page = page
         let config = WKWebViewConfiguration()
         let bridge = Bridge()
         config.userContentController.add(bridge, name: "hig")
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 860, height: 540), configuration: config)
+        web = TermWebView(frame: NSRect(x: 0, y: 0, width: 860, height: 540), configuration: config)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
         bridge.owner = self
+        web.onFiles = { [weak self] files in self?.addFiles(files) }
+        web.registerForDraggedTypes([.fileURL])
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         window.title = "Hig Code"
@@ -207,9 +229,59 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         case "binary":
             guard let text = body["data"] as? String, shell.running else { return }
             shell.write(Data(text.unicodeScalars.map { UInt8(truncatingIfNeeded: $0.value) }))
+        case "picture":
+            choosePictures()
+        case "agent":
+            onOpenAgent?()
         default:
             break
         }
+    }
+
+    // A picture goes into the terminal as the path of its file, which is
+    // how command-line programs, Claude included, are given pictures.
+    func addFiles(_ files: [URL]) {
+        guard shell.running, !files.isEmpty else { return }
+        let typed = files.map { "'" + $0.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ") + " "
+        shell.write(Data(typed.utf8))
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("hig.focus()", completionHandler: nil)
+    }
+
+    func choosePictures() {
+        let panel = NSOpenPanel()
+        panel.title = "Add pictures"
+        panel.prompt = "Add"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .OK { self?.addFiles(panel.urls) }
+        }
+    }
+
+    // A picture that was copied, like a screenshot, is saved as a file
+    // first so there is a path to give. Returns false if nothing was added.
+    func pastePictures() -> Bool {
+        let board = NSPasteboard.general
+        if let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty {
+            addFiles(files)
+            return true
+        }
+        guard board.string(forType: .string) == nil, let image = NSImage(pasteboard: board),
+              let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]),
+              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return false }
+        let folder = support.appendingPathComponent("Hig Code Terminal/Pictures", isDirectory: true)
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        let file = folder.appendingPathComponent("pasted-\(stamp.string(from: Date())).png")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: file)
+        } catch { return false }
+        addFiles([file])
+        return true
     }
 
     private func startShell() {
@@ -256,8 +328,69 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     }
 }
 
+// Laptop Agent in a window of its own. It is the same page as on the web,
+// and it keeps its own login, chats and key inside this app. It needs no
+// shell and no Claude.
+final class AgentWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+    static let home = URL(string: "https://yugveer137.github.io/laptop-agent/")!
+    let window: NSWindow
+    private let web: WKWebView
+    var onClose: (() -> Void)?
+
+    override init() {
+        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 560, height: 760), configuration: WKWebViewConfiguration())
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init()
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        window.title = "Laptop Agent"
+        window.contentView = web
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.setFrameAutosaveName("HigCodeLaptopAgent")
+        if window.frame.origin == .zero { window.center() }
+        web.load(URLRequest(url: AgentWindow.home))
+    }
+
+    private func isAgent(_ url: URL?) -> Bool {
+        guard let url = url else { return false }
+        return url.scheme == "https" && url.host == AgentWindow.home.host && (url.path == "/laptop-agent" || url.path.hasPrefix("/laptop-agent/"))
+    }
+    private func openOutside(_ url: URL?) {
+        if let url = url, url.scheme == "https" || url.scheme == "http" { NSWorkspace.shared.open(url) }
+    }
+
+    // The window only ever shows Laptop Agent. Any other link, like a search
+    // result, opens in the normal browser.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let frame = action.targetFrame else {
+            openOutside(action.request.url)
+            decisionHandler(.cancel)
+            return
+        }
+        if !frame.isMainFrame || isAgent(action.request.url) {
+            decisionHandler(.allow)
+        } else {
+            openOutside(action.request.url)
+            decisionHandler(.cancel)
+        }
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        openOutside(action.request.url)
+        return nil
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        webView.loadHTMLString("<body style='background:#1b1c1b;color:#f2f3f1;font:15px -apple-system,sans-serif;padding:24px;line-height:1.5'>Laptop Agent couldn't open. It needs the internet. Check the internet, then close this window and open Laptop Agent again.</body>", baseURL: nil)
+    }
+    func windowWillClose(_ notification: Notification) { onClose?() }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [TerminalWindow] = []
+    private var agent: AgentWindow?
     private var page = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -275,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newWindow(_ sender: Any?) {
         let one = TerminalWindow(page: page)
         one.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+        one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
         if let last = windows.last {
             let origin = last.window.frame.origin
             one.window.setFrameOrigin(NSPoint(x: origin.x + 26, y: origin.y - 26))
@@ -285,6 +419,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func startClaude(_ sender: Any?) {
         windows.first { $0.window.isKeyWindow }?.typeIn("claude\r")
+    }
+
+    @objc func openAgent(_ sender: Any?) {
+        if agent == nil {
+            let one = AgentWindow()
+            one.onClose = { [weak self] in self?.agent = nil }
+            agent = one
+        }
+        agent?.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func addPicture(_ sender: Any?) {
+        windows.first { $0.window.isKeyWindow }?.choosePictures()
+    }
+
+    // Paste puts text in as text. A copied picture or file goes into the
+    // terminal as its path instead.
+    @objc func smartPaste(_ sender: Any?) {
+        if let term = windows.first(where: { $0.window.isKeyWindow }), term.pastePictures() { return }
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -313,12 +467,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Shell", [
             item("New Window", #selector(newWindow(_:)), "n", target: self),
             item("Start Claude", #selector(startClaude(_:)), "", target: self),
+            item("Add Picture…", #selector(addPicture(_:)), "o", target: self),
+            item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w")
         ])
         add("Edit", [
             item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Paste", #selector(smartPaste(_:)), "v", target: self),
             item("Select All", #selector(NSText.selectAll(_:)), "a")
         ])
         add("Window", [
