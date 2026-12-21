@@ -1,7 +1,7 @@
 {
   "name": "Hig Code",
   "short_name": "Hig Code",
-  "description": "Write and run code, take pictures, and have an AI help.",
+  "description": "Write and run code, and take pictures to use in it.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

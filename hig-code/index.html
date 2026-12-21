@@ -59,21 +59,17 @@
   .photo .row { gap: 0; justify-content: space-between; margin-top: 2px; }
   .note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
   .note.bad { color: var(--bad); }
-  #ask { width: 100%; min-height: 64px; resize: vertical; background: var(--bg); border: 1px solid var(--line);
-         border-radius: 8px; padding: 10px; }
   select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
            width: min(520px, 92vw); }
   dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   dialog h2 { margin: 0 0 8px; font-size: 17px; }
   dialog video { width: 100%; border-radius: 8px; background: #000; display: block; }
-  dialog input[type=password] { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Hig Code</h1>
-  <button id="ai-button" type="button">AI: off</button>
 </header>
 
 <div class="layout">
@@ -84,7 +80,10 @@
       <button type="button" data-new="web">+ Web page or game</button>
       <button type="button" data-new="python">+ Python</button>
       <button type="button" data-new="js">+ JavaScript</button>
+      <button type="button" data-new="cpp">+ C++</button>
+      <button type="button" id="paste">Paste code</button>
     </div>
+    <p class="note" id="paste-note" role="status">Copy code from anywhere, like Claude, then press &ldquo;Paste code&rdquo;.</p>
   </section>
 
   <section class="panel" aria-label="Code">
@@ -96,7 +95,7 @@
     <div class="row" style="margin-top: 8px">
       <button class="go" id="run" type="button">Run</button>
       <button id="stop" type="button" disabled>Stop</button>
-      <button id="undo-ai" type="button" hidden>Undo the AI's change</button>
+      <button id="send" type="button">Send to Laptop Agent</button>
       <span id="status" role="status"></span>
     </div>
   </section>
@@ -117,16 +116,6 @@
     <div class="photos" id="photos"></div>
   </section>
 
-  <section class="panel wide" aria-label="Ask the AI">
-    <h2>Ask the AI to write or change the code</h2>
-    <textarea id="ask" placeholder="Like: make a bouncing ball game, or: fix the error"></textarea>
-    <div class="row" style="margin-top: 8px">
-      <button class="go" id="ask-send" type="button">Ask the AI</button>
-      <label for="ask-photo">Show it a picture:</label>
-      <select id="ask-photo"><option value="">None</option></select>
-    </div>
-    <p class="note" id="ask-note" role="status"></p>
-  </section>
 </div>
 
 <dialog id="camera">
@@ -137,21 +126,6 @@
     <button class="go" id="snap" type="button">Take it</button>
     <button id="camera-close" type="button">Cancel</button>
   </div>
-</dialog>
-
-<dialog id="key-box">
-  <h2>AI key</h2>
-  <p class="note" id="key-state"></p>
-  <p class="note">The AI uses a free Google Gemini key. Keys are for adults only: Google's rules say you must be 18 or older to get one. Get it at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color: inherit">Google AI Studio</a>, then paste it here. It stays on this laptop and is sent only to Google. While a key is saved, what you ask the AI, your code and any picture you show it are sent to Google's Gemini.</p>
-  <form id="key-form" method="dialog" style="margin-top: 10px">
-    <label for="key">Your key</label>
-    <input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
-    <div class="row" style="margin-top: 10px">
-      <button class="go" id="key-save" type="submit" value="save">Save</button>
-      <button id="key-remove" type="button" hidden>Remove the key</button>
-      <button type="submit" value="close">Close</button>
-    </div>
-  </form>
 </dialog>
 
 <script>
@@ -177,6 +151,7 @@
   var KINDS = {
     web: { name: 'Web page', start: '<!DOCTYPE html>\n<html>\n<head>\n<style>\n  body { font-family: sans-serif; background: #123; color: white; text-align: center; }\n</style>\n</head>\n<body>\n  <h1>Hello!</h1>\n  <button onclick="this.textContent = \'You pressed me\'">Press me</button>\n</body>\n</html>\n' },
     python: { name: 'Python', start: 'for number in range(1, 6):\n    print(number, "squared is", number * number)\n' },
+    cpp: { name: 'C++', start: '#include <iostream>\nusing namespace std;\n\nint main() {\n  for (int number = 1; number <= 5; number++) {\n    cout << number << " squared is " << number * number << endl;\n  }\n  return 0;\n}\n' },
     js: { name: 'JavaScript', start: 'for (let number = 1; number <= 5; number++) {\n  console.log(number, "squared is", number * number);\n}\n' }
   };
   var CODES_KEY = 'higCode.codes';
@@ -211,8 +186,9 @@
     nameBox.value = code.name;
     editor.value = code.text;
     $('kind').textContent = KINDS[code.kind].name;
-    $('undo-ai').hidden = true;
-    statusLine.textContent = '';
+    $('send').hidden = code.kind !== 'web';
+    statusLine.textContent = code.kind === 'cpp'
+      ? 'C++ here is a small version for learning. Write “using namespace std;” and use cout. Big C++ programs may not run.' : '';
     clearConsole();
     save('higCode.open', code.id);
     renderCodes();
@@ -290,11 +266,7 @@
   }
   function renderPhotos() {
     var box = $('photos');
-    var pick = $('ask-photo');
-    var picked = pick.value;
     box.textContent = '';
-    pick.textContent = '';
-    pick.appendChild(new Option('None', ''));
     photos.forEach(function (photo) {
       var card = el('div', 'photo');
       var image = el('img');
@@ -322,9 +294,7 @@
       row.appendChild(remove);
       card.appendChild(row);
       box.appendChild(card);
-      pick.appendChild(new Option(photo.name, photo.name));
     });
-    pick.value = photos.some(function (photo) { return photo.name === picked; }) ? picked : '';
   }
   // Pictures are made small, so several fit in the laptop's storage.
   function addPhoto(source, width, height) {
@@ -406,9 +376,10 @@
 
   // ---- Running code ----
   // Code runs in a locked box: it can't see this page, the saved codes or
-  // the AI key. Python and JavaScript run on a separate worker inside the
+  // anything else on this site. Python, JavaScript and C++ run on a separate worker inside the
   // box, so a loop that never ends can be stopped.
   var PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+  var JSCPP_URL = 'https://cdn.jsdelivr.net/gh/felixhao28/JSCPP@76e3534f04abf9c2547aa73ddca275e8935bed38/dist/JSCPP.es5.min.js';
   var WEB_GUARD = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
     'script-src \'unsafe-inline\' https://cdn.jsdelivr.net; style-src \'unsafe-inline\'; img-src data: blob: https:; ' +
     'media-src data: blob:; font-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">';
@@ -437,6 +408,20 @@
     '      await py.loadPackagesFromImports(job.code);',
     '      post("status", "Running…");',
     '      await py.runPythonAsync(job.code);',
+    '    } else if (job.kind === "cpp") {',
+    '      // The C++ library only sets itself up when it thinks it is on a page.',
+    '      self.window = self;',
+    '      self.document = {};',
+    '      importScripts(job.jscpp);',
+    '      delete self.document;',
+    '      var held = "";',
+    '      JSCPP.run(job.code, "", { stdio: { write: function (text) {',
+    '        held += text;',
+    '        var lines = held.split("\\n");',
+    '        held = lines.pop();',
+    '        lines.forEach(function (one) { post("out", one); });',
+    '      } } });',
+    '      if (held) post("out", held);',
     '    } else {',
     '      var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;',
     '      await new AsyncFunction(job.code)();',
@@ -506,7 +491,7 @@
     } else {
       frame.className = 'hidden';
       frame.srcdoc = RUNNER;
-      job = { kind: current.kind, code: code, pyodide: PYODIDE };
+      job = { kind: current.kind, code: code, pyodide: PYODIDE, jscpp: JSCPP_URL };
       statusLine.textContent = 'Starting…';
     }
     stage.appendChild(frame);
@@ -535,189 +520,90 @@
     statusLine.textContent = 'Stopped.';
   });
 
-  // ---- The AI ----
-  // With a Google Gemini key, the AI writes or changes the code. A key
-  // saved in Laptop Agent on this same site is used too.
-  var KEY = 'higCode.key';
-  var API = 'https://generativelanguage.googleapis.com/v1beta/';
-  var MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.6-flash'];
-  var askNote = $('ask-note');
-  var beforeAi = null;
-
-  function text(key) {
-    try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
+  // ---- Loading code written somewhere else ----
+  // Code copied from anywhere, like from Claude, becomes a new code here.
+  // The kind is guessed from how the code looks.
+  function guessKind(text) {
+    if (/<!doctype html|<html[\s>]|<body[\s>]|<\/(div|script|style|h1|p)>/i.test(text)) return 'web';
+    if (/^\s*#include\s*[<"]/m.test(text) || /\bint\s+main\s*\(/.test(text)) return 'cpp';
+    if (/^\s*(def|class|elif|from\s+\w+\s+import|import\s+\w+)\b.*$/m.test(text) && !/[{};]\s*$/m.test(text)) return 'python';
+    if (/^\s*print\s*\(/m.test(text) && !/console\.log|;\s*$/m.test(text)) return 'python';
+    return 'js';
   }
-  function aiKey() { return text(KEY) || text('laptopAgent.brainKey'); }
-  function aiModels() {
-    var saved = load('laptopAgent.brainModels', []);
-    var names = Array.isArray(saved) ? saved.filter(function (name) { return /^[\w.-]{1,80}$/.test(name); }) : [];
-    return names.length ? names : MODELS;
-  }
-  function showAi() {
-    var own = !!text(KEY);
-    var on = !!aiKey();
-    $('ai-button').textContent = on ? 'AI: on' : 'AI: off';
-    $('key-state').textContent = own ? 'A key is saved here. The AI is on.'
-      : on ? 'The AI is on, using the key saved in Laptop Agent.'
-      : 'No key yet. Without one, Hig Code still runs your code and takes pictures, but the AI is off.';
-    $('key-remove').hidden = !own;
-    if (!askNote.textContent || askNote.dataset.kind === 'key') {
-      askNote.dataset.kind = 'key';
-      askNote.className = 'note';
-      askNote.textContent = on ? '' : 'The AI needs a key. Press “AI: off” at the top to add one. An AI that works without a key is coming later.';
-    }
-  }
-  $('ai-button').addEventListener('click', function () {
-    $('key').value = '';
-    showAi();
-    $('key-box').showModal();
-  });
-  $('key-box').addEventListener('close', function () {
-    var typed = $('key').value.trim();
-    $('key').value = '';
-    if (this.returnValue === 'save' && typed) {
-      try { localStorage.setItem(KEY, typed); } catch (e) {}
-    }
-    showAi();
-  });
-  $('key-remove').addEventListener('click', function () {
-    try { localStorage.removeItem(KEY); } catch (e) {}
-    $('key-box').close('close');
-  });
-
-  function call(model, key, body) {
-    var stop = typeof AbortController === 'function' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (stop) stop.abort(); }, 150000);
-    var options = { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-                    referrerPolicy: 'no-referrer', body: JSON.stringify(body) };
-    if (stop) options.signal = stop.signal;
-    return fetch(API + 'models/' + encodeURIComponent(model) + ':generateContent', options).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (data) {
-        return { status: response.status, data: data || {} };
-      });
-    }).catch(function () {
-      return { status: 0, data: {} };
-    }).then(function (result) {
-      clearTimeout(timer);
-      return result;
-    });
-  }
-  function fault(result) {
-    if (result.status === 200) return '';
-    if (result.status === 0) return "I couldn't reach Google's AI. Check the internet and try again.";
-    var error = result.data.error || {};
-    if (result.status === 401 || result.status === 403 || /API key/i.test(error.message || '')) {
-      return "Google didn't accept the key. Press “AI: on” at the top and paste it again.";
-    }
-    if (result.status === 429 || error.status === 'RESOURCE_EXHAUSTED') {
-      var day = (error.details || []).some(function (detail) {
-        return (detail.violations || []).some(function (violation) { return /PerDay/i.test(violation.quotaId || ''); });
-      });
-      return day ? "Ran out of limits for today. The key's free plan from Google is used up, and it comes back tomorrow."
-                 : 'Ran out of limits for now. Wait a minute and ask again.';
-    }
-    if (result.status === 404) return 'model';
-    if (result.status >= 500) return "Google's AI is busy right now. Try again in a moment.";
-    return "Google's AI couldn't do that one.";
-  }
-  function brief(kind) {
-    var rules = {
-      web: 'The code is one complete HTML document with inline CSS and JavaScript. It is shown in a frame about 500 pixels wide and 400 tall, so fill the window and follow resizes. Load nothing from other addresses, except three.js for 3D, inside <script type="module">, from https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js. Do not use localStorage, cookies, alert, prompt, confirm, links or network requests. A game starts on a click and works with the keyboard and the mouse.',
-      python: 'The code is Python, run in the browser by Pyodide. Show results with print. Do not use input(), files, the network, threads or windows such as tkinter or pygame. Standard library modules and numpy are fine.',
-      js: 'The code is JavaScript, run on a web worker with no page. Show results with console.log. There is no document, window, alert or prompt.'
-    };
-    var names = photos.map(function (photo) { return '{{' + photo.name + '}}'; });
-    return [
-      'You write code inside a coding app called Hig Code.',
-      rules[kind],
-      'Reply with the complete new code and nothing else: no explanation and no Markdown fences. Keep everything the person did not ask to change.',
-      names.length
-        ? 'The person has pictures. Writing a name like ' + names[0] + ' in the code puts that picture there as a data: address when the code runs, for example <img src="' + names[0] + '">. The names are: ' + names.join(', ') + '. Use one only when asked to, and never write the picture data itself.'
-        : 'The person has no pictures saved.',
-      'Make original work. If asked for an existing game, film, show or character, do not use its name, characters, art or levels: make your own of that kind.',
-      'Keep it family-friendly.'
-    ].join('\n');
-  }
-  // The code inside an answer, without the fences some answers still add.
-  function codeFrom(answer) {
-    var whole = String(answer || '').trim();
-    var fenced = whole.match(/```[\w-]*\n([\s\S]*?)```/);
+  function unfence(text) {
+    var whole = String(text || '').replace(/\r\n?/g, '\n').trim();
+    var fenced = whole.match(/```[\w+-]*\n([\s\S]*?)```/);
     return (fenced ? fenced[1] : whole).replace(/\s+$/, '') + '\n';
   }
-  function tell(message, bad) {
-    askNote.dataset.kind = '';
-    askNote.className = bad ? 'note bad' : 'note';
-    askNote.textContent = message;
-  }
-  $('ask-send').addEventListener('click', function () {
-    var wanted = $('ask').value.trim();
-    var code = current;
-    var key = aiKey();
-    if (!code) return;
-    if (!key) { askNote.textContent = ''; showAi(); return; }
-    if (!wanted) { tell('Type what you want the AI to do first.', true); return; }
-    var shown = photos.filter(function (photo) { return photo.name === $('ask-photo').value; })[0];
-    var parts = [{ text: 'The code now:\n' + code.text + '\n\nWhat to do: ' + wanted +
-                         (shown ? '\n\nThe picture with this message is ' + shown.name + '.' : '') }];
-    if (shown) parts.push({ inlineData: { mimeType: 'image/jpeg', data: shown.data.split(',')[1] } });
-    var body = { systemInstruction: { parts: [{ text: brief(code.kind) }] }, contents: [{ role: 'user', parts: parts }] };
-    var models = aiModels();
-    var button = this;
-    button.disabled = true;
-    tell('The AI is writing. This can take a minute…');
-    function attempt(index) {
-      return call(models[index], key, body).then(function (result) {
-        var wrong = fault(result);
-        var next = index + 1 < models.length;
-        // Another model may still have room, or may exist when this one doesn't.
-        if (next && (wrong === 'model' || /^Ran out|busy/.test(wrong))) {
-          return attempt(index + 1).then(function (later) {
-            return later.wrong === 'model' && wrong !== 'model' ? { wrong: wrong } : later;
-          });
-        }
-        if (wrong) return { wrong: wrong };
-        var candidate = (result.data.candidates || [])[0];
-        if (!candidate || !candidate.content) return { wrong: "Google's AI wouldn't write that one." };
-        var answer = (candidate.content.parts || []).filter(function (part) {
-          return part && !part.thought && typeof part.text === 'string';
-        }).map(function (part) { return part.text; }).join('');
-        if (!answer.trim()) return { wrong: "Google's AI didn't give an answer. Try asking another way." };
-        if (candidate.finishReason === 'MAX_TOKENS') return { wrong: 'That came out too long to finish. Ask for something smaller.' };
-        return { code: codeFrom(answer).slice(0, MAX_CODE) };
-      });
+  var pasteNote = $('paste-note');
+  $('paste').addEventListener('click', function () {
+    function failed() {
+      pasteNote.className = 'note bad';
+      pasteNote.textContent = "The browser didn't let me read what you copied. Make a new code, click in the code box and press ⌘V.";
     }
-    attempt(0).then(function (made) {
-      button.disabled = false;
-      if (made.wrong) {
-        tell(made.wrong === 'model' ? "Google's AI didn't answer. Press “AI: on” and save the key again." : made.wrong, true);
+    if (!navigator.clipboard || !navigator.clipboard.readText) { failed(); return; }
+    navigator.clipboard.readText().then(function (copied) {
+      var code = unfence(copied).slice(0, MAX_CODE);
+      if (!code.trim()) {
+        pasteNote.className = 'note bad';
+        pasteNote.textContent = 'Nothing is copied yet. Copy some code first.';
         return;
       }
-      if (current !== code) {
-        code.text = made.code;
-        saveCodes();
-        tell('The AI finished “' + code.name + '”. Open it to see the new code.');
-        return;
-      }
-      beforeAi = { code: code, text: code.text };
-      code.text = made.code;
-      editor.value = made.code;
+      var kind = guessKind(code);
+      var before = codes.length;
+      newCode(kind);
+      if (codes.length === before) return;
+      current.text = code;
+      editor.value = code;
       saveCodes();
-      $('undo-ai').hidden = false;
-      tell('Done. The AI changed the code. Press Run to try it.');
-    });
+      pasteNote.className = 'note';
+      pasteNote.textContent = 'Pasted as ' + KINDS[kind].name + '. If that is the wrong kind, make a new code of the right kind and paste there with ⌘V.';
+    }).catch(failed);
   });
-  $('undo-ai').addEventListener('click', function () {
-    if (!beforeAi || beforeAi.code !== current) return;
-    current.text = beforeAi.text;
-    editor.value = beforeAi.text;
-    saveCodes();
-    this.hidden = true;
-    tell('The code is back to how it was before the AI changed it.');
+
+  // ---- Sending a page or game to Laptop Agent ----
+  // The code is packed onto the end of Laptop Agent's address, after the
+  // "#", which stays in this browser. Laptop Agent asks before adding it.
+  var MAX_SEND = 80000;
+  function pack(parcel) {
+    var bytes = new TextEncoder().encode(JSON.stringify(parcel));
+    function asText(buffer, tag) {
+      var view = new Uint8Array(buffer);
+      var binary = '';
+      for (var i = 0; i < view.length; i += 8192) {
+        binary += String.fromCharCode.apply(null, view.subarray(i, i + 8192));
+      }
+      return tag + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    if (typeof CompressionStream !== 'function') return Promise.resolve(asText(bytes, 'j.'));
+    return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+      .then(function (zipped) { return asText(zipped, 'z.'); })
+      .catch(function () { return asText(bytes, 'j.'); });
+  }
+  $('send').addEventListener('click', function () {
+    if (!current || current.kind !== 'web') return;
+    var page = withPhotos(editor.value);
+    if (!/<html[\s>]/i.test(page) || !/<\/html>/i.test(page)) {
+      statusLine.textContent = 'Laptop Agent needs a whole page: it has to start with <html> and end with </html>.';
+      return;
+    }
+    if (page.length > MAX_SEND) {
+      statusLine.textContent = 'This page is too big for Laptop Agent' + (page !== editor.value ? ', mostly because of its pictures' : '') + '. Make it smaller first.';
+      return;
+    }
+    // The tab is opened straight away, so the browser doesn't block it.
+    var tab = window.open('about:blank', '_blank');
+    pack({ name: current.name, code: page }).then(function (packed) {
+      var address = new URL('../#code=' + packed, location.href).href;
+      if (tab) tab.location.replace(address); else location.href = address;
+      statusLine.textContent = 'Sent. Laptop Agent asks you before it adds it.';
+    });
   });
 
   // ---- Start ----
+  // The AI was taken out of Hig Code, so a key saved for it is removed.
+  try { localStorage.removeItem('higCode.key'); } catch (e) {}
   renderPhotos();
-  showAi();
   var last = load('higCode.open', '');
   var first = codes.filter(function (code) { return code.id === last; })[0] || codes[0];
   if (first) openCode(first); else newCode('web');
