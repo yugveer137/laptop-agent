@@ -58,6 +58,12 @@
   .photo { width: 132px; font-size: 13px; }
   .photo img { width: 132px; height: 99px; object-fit: cover; border-radius: 8px; display: block; border: 1px solid var(--line); }
   .photo .row { gap: 0; justify-content: space-between; margin-top: 2px; }
+  #lesson { width: 100%; height: 64px; resize: vertical; background: var(--bg); border: 1px solid var(--line);
+            border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  .lessons { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+  .lessons li { display: flex; gap: 8px; align-items: flex-start; background: var(--bg); border: 1px solid var(--line);
+                border-radius: 8px; padding: 7px 10px; }
+  .lessons span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
   .note.bad { color: var(--bad); }
   select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
@@ -107,6 +113,17 @@
       <button class="plain" id="close-result" type="button">Close</button>
     </div>
     <div id="stage"><pre id="console"></pre></div>
+  </section>
+
+  <section class="panel wide" aria-label="Teach Laptop Agent">
+    <h2>Teach Laptop Agent</h2>
+    <textarea id="lesson" maxlength="700" aria-label="New lesson"
+              placeholder="Type something Laptop Agent should know or do. Like: My dog is called Rex. Or: Always answer in short sentences."></textarea>
+    <div class="row">
+      <button class="go" id="teach" type="button">Teach it</button>
+      <span class="note" id="teach-note" role="status">Laptop Agent reads every lesson before it answers.</span>
+    </div>
+    <ul class="lessons" id="lessons"></ul>
   </section>
 
   <section class="panel wide" aria-label="Pictures">
@@ -607,6 +624,84 @@
       pasteNote.textContent = 'I couldn’t get Laptop Agent’s code. Check the internet and try again.';
     }).then(function () { button.disabled = false; });
   });
+
+  // ---- Teaching Laptop Agent ----
+  // Lessons are kept in the same place Laptop Agent keeps them, so a lesson
+  // typed here is one Laptop Agent already knows the next time it answers.
+  var LESSONS_KEY = 'laptopAgent.lessons';
+  var MAX_LESSONS = 80;
+  var MAX_LESSON = 700;
+  var lessonBox = $('lesson');
+  var teachNote = $('teach-note');
+  function loadLessons() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(LESSONS_KEY) || '[]');
+      if (!Array.isArray(saved)) return [];
+      return saved.filter(function (one) { return typeof one === 'string' && one.trim(); })
+        .map(function (one) { return one.trim().slice(0, MAX_LESSON); }).slice(0, MAX_LESSONS);
+    } catch (e) { return []; }
+  }
+  function saveLessons(lessons) {
+    try { localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons)); return true; } catch (e) { return false; }
+  }
+  function tell(text, bad) {
+    teachNote.className = bad ? 'note bad' : 'note';
+    teachNote.textContent = text;
+  }
+  function renderLessons() {
+    var lessons = loadLessons();
+    var list = $('lessons');
+    list.textContent = '';
+    lessons.forEach(function (lesson, index) {
+      var row = document.createElement('li');
+      var text = document.createElement('span');
+      text.textContent = lesson;
+      var forget = document.createElement('button');
+      forget.type = 'button';
+      forget.className = 'plain';
+      forget.textContent = 'Forget';
+      forget.setAttribute('aria-label', 'Forget lesson ' + (index + 1));
+      forget.addEventListener('click', function () {
+        var now = loadLessons();
+        var at = now.indexOf(lesson);
+        if (at !== -1) now.splice(at, 1);
+        saveLessons(now);
+        renderLessons();
+        tell('Forgotten. Laptop Agent knows ' + now.length + (now.length === 1 ? ' lesson.' : ' lessons.'));
+      });
+      row.appendChild(text);
+      row.appendChild(forget);
+      list.appendChild(row);
+    });
+  }
+  function teach() {
+    var lesson = lessonBox.value.trim().slice(0, MAX_LESSON);
+    if (!lesson) { tell('Type the lesson first.', true); lessonBox.focus(); return; }
+    var lessons = loadLessons();
+    if (lessons.some(function (one) { return one.toLowerCase() === lesson.toLowerCase(); })) {
+      tell('Laptop Agent already knows that one.', true);
+      return;
+    }
+    if (lessons.length >= MAX_LESSONS) { tell('Laptop Agent is full of lessons. Forget some first.', true); return; }
+    lessons.push(lesson);
+    if (!saveLessons(lessons)) { tell('That couldn’t be saved. This browser may have storage turned off.', true); return; }
+    lessonBox.value = '';
+    renderLessons();
+    tell('Taught. Laptop Agent knows ' + lessons.length + (lessons.length === 1 ? ' lesson' : ' lessons') +
+         ' and will use them in its next answer.');
+    lessonBox.focus();
+  }
+  $('teach').addEventListener('click', teach);
+  // Return teaches; Shift and Return makes a new line.
+  lessonBox.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      teach();
+    }
+  });
+  // A lesson taught in Laptop Agent's own window shows up here too.
+  window.addEventListener('storage', function (event) { if (event.key === LESSONS_KEY) renderLessons(); });
+  renderLessons();
 
   // ---- Start ----
   // The AI was taken out of Hig Code, so a key saved for it is removed.

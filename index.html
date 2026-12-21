@@ -3322,7 +3322,9 @@
   }
   // "teach my dog is called Rex" in a chat: gives back the lesson, or ''.
   function lessonAsked(message) {
-    var found = /^\s*(?:teach|learn)(?:\s+(?:you|yourself|it))?\s*[:,\-]?\s+(.+)$/i.exec(message);
+    // "teach ...", "learn ...", "remember that ...", and friendlier ways of
+    // starting, like "I want to teach you ..." or "please remember: ...".
+    var found = /^\s*(?:(?:please|ok|okay|hey|now|so)[\s,]+)*(?:(?:i\s+want\s+to|i\s+wanna|i\s+will|i'll|i\s+am\s+going\s+to|i'm\s+going\s+to|let\s+me|can\s+i|can\s+you|you\s+should|you\s+need\s+to)\s+)?(?:(?:teach|learn)(?:\s+(?:you|yourself|it))?(?:\s+that)?|remember(?:\s+that|\s+this|(?=\s*:)))\s*[:,\-]?\s+(.+)$/i.exec(message);
     return found ? found[1].trim() : '';
   }
   var LESSON_SKIP = /^(the|and|for|are|was|were|you|your|what|whats|who|how|why|when|where|which|that|this|with|about|does|did|can|could|would|should|will|have|has|had|not|but|from|they|them|his|her|its|our|tell|say|know|please|is|am|be|do|me|my|of|to|in|on|at|it|an|a|i)$/;
@@ -4284,6 +4286,7 @@
       teachList.appendChild(row);
     });
   }
+  window.addEventListener('storage', function (event) { if (event.key === LESSONS_KEY) renderLessons(); });
   document.getElementById('open-teach').addEventListener('click', function () {
     teachText.value = '';
     dropPicture('teach');
