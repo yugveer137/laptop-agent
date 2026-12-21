@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds "Hig Code.app" into hig-code-app/build/.
+# Builds "Hig Code Terminal.app" into hig-code-app/build/.
 # Needs Xcode (for swiftc). Run:  sh hig-code-app/build.sh
 set -e
 cd "$(dirname "$0")"
 
-APP="build/Hig Code.app"
+APP="build/Hig Code Terminal.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -28,8 +28,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Hig Code</string>
-  <key>CFBundleDisplayName</key><string>Hig Code</string>
+  <key>CFBundleName</key><string>Hig Code Terminal</string>
+  <key>CFBundleDisplayName</key><string>Hig Code Terminal</string>
   <key>CFBundleIdentifier</key><string>local.higcode.terminal</string>
   <key>CFBundleExecutable</key><string>HigCode</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
