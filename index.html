@@ -3621,11 +3621,15 @@
    'tree trees forest forests woods coin coins money gold collect pick up night nighttime dark moon star stars headlight headlights time ' +
    'thing things stuff something anything extra extras feature features whatever surprise idea ideas everything all cool fun nice new other else lots many much really just ' +
    'remove take delete rid stop no without again back').split(' ').forEach(function (word) { TWEAK_WORDS[word] = true; });
-  function tweakPlain(message) {
-    return message.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).every(function (word) {
-      return !word || TWEAK_WORDS[word] || /^\d+$/.test(word);
+  // Words built from ones it knows count too, like "drivable" and "rainy".
+  var TWEAK_STEMS = /^(?:driv|rain|road|street|cit(?:y|ies)|town|build|skyscrap|coin|tree|forest|wip|turn|collect|night|dark|star|moon|headlight|add|mak|put|remov|delet|thing|featur|extra|pick)/;
+  // The words in a message that the ready-made add-ons don't cover.
+  function tweakOdd(message) {
+    return message.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(function (word) {
+      return word && !TWEAK_WORDS[word] && !TWEAK_STEMS.test(word) && !/^\d+$/.test(word);
     });
   }
+  function tweakPlain(message) { return !tweakOdd(message).length; }
   var TWEAK_OFF = /\b(?:remove|stop|turn off|take (?:out|away)|delete|get rid of|no more|without)\b/i;
   // Everything Laptop Agent can add to the racing game by itself, in the
   // order it picks them when asked for "a few more things".
@@ -3647,7 +3651,8 @@
   function listed(names) {
     return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   }
-  function gameTweak(messages, message) {
+  // onlyNamed: add just what the message names, and never pick for them.
+  function gameTweak(messages, message, onlyNamed) {
     var last = lastGameMessage(messages);
     if (!last) return null;
     // The racing game after an AI add-on is kept as code, with the same switches in it.
@@ -3665,7 +3670,7 @@
     var picked = false, text;
     if (!asked.length) {
       // "Add a few more things": it picks some it hasn't added yet.
-      if (off || !TWEAK_VAGUE.test(message)) return null;
+      if (off || onlyNamed || !TWEAK_VAGUE.test(message)) return null;
       var most = /\b(?:everything|all)\b/i.test(message) ? TWEAKS.length : 3;
       asked = TWEAKS.filter(function (tweak) { return !on[tweak.key]; }).slice(0, most);
       if (!asked.length) {
@@ -4491,6 +4496,14 @@
       if (taught) return { role: 'agent', text: 'You taught me this:', detail: taught };
       // A change to the game in this chat is never a web search.
       if (!weather && !shop && !news && changing && lastGameMessage(chat.messages.slice(-7))) {
+        // It does the parts it knows, and says which part it left out.
+        var part = gameTweak(chat.messages.slice(-7), query, true);
+        if (part) {
+          part.detail = 'I left out the part I did not understand ("' + shorten(tweakOdd(query).join(' '), 50) +
+            '"). For that I need an AI: turn on the AI brain on the chats page, or use me inside Hig Code Terminal. ' + part.detail;
+          pending.firstChild.textContent = 'Changing your game…';
+          return wait(1200).then(function () { return part; });
+        }
         var racing = gameTweak(chat.messages.slice(-7), 'add something') !== null;
         return { role: 'agent', text: "I don't know how to build that one by myself yet.",
                  detail: (racing ? 'Here is what I can add to the racing game right now: ' + listed(TWEAKS.map(function (tweak) { return tweak.name; })) +
