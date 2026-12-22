@@ -3316,6 +3316,15 @@
     document.getElementById(where + '-attached-remove').addEventListener('click', function () { dropPicture(where); });
   });
 
+  // ---- Asking instead of guessing ----
+  // The web is only searched when the message asks for that: it says to
+  // search, or it is a question. Anything else that isn't understood gets a
+  // question back ("Do you want me to search for it? Yes or no.").
+  var SEARCH_ASKED = /^\s*(?:(?:please|hey|ok|okay|so|and|now)[\s,]+)*(?:can you\s+|could you\s+|will you\s+)?(?:search|google|look\s*(?:it\s+)?up|look for|look into|find|research|browse|tell me about|show me|what|whats|what's|who|whos|who's|when|where|why|how|which|is|are|was|were|does|do|did|can|could|will|would|should|define|explain|meaning of)\b|\?\s*$/i;
+  function searchAsked(message) { return SEARCH_ASKED.test(message); }
+  var SAID_YES = /^\s*(?:yes|yeah|yep|yup|ya|sure|ok|okay|please|do it|go ahead|go|y)\b/i;
+  var SAID_NO = /^\s*(?:no|nope|nah|n|don'?t|stop|never ?mind)\b/i;
+
   // ---- Lessons ----
   // Things the person has taught it, kept on this laptop. With a key they
   // are given to Gemini with every question. Without one, the lesson that
@@ -3475,7 +3484,7 @@
   function localBrief(looked, topic) {
     return [
       'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
-      TONE[0], TONE[1], TONE[2],
+      TONE[0], TONE[1], TONE[2], TONE[3],
       looked
         ? 'You run on the laptop itself. A web search was just done for you, and what it found is in the notes at the end.'
         : 'You run on the laptop itself and cannot use the internet right now.',
@@ -3595,7 +3604,8 @@
     'Talk the way Claude does: warm, clear and thoughtful, like a kind and clever friend. Say what you think plainly, ' +
       'give the reason in a sentence when it helps, admit it when you are not sure, and never show off or use big words.',
     'You are Laptop Agent, not Claude. If asked who you are, say you are Laptop Agent.',
-    'You can help with games too: ideas for one, how to play, what to change, and why one might be broken.'
+    'You can help with games too: ideas for one, how to play, what to change, and why one might be broken.',
+    'When you are not sure what they mean, do not guess. Ask one short question instead, like "Do you mean ...?" or "What do you mean by ...?", and wait for the answer.'
   ];
   function chatBrief() {
     var place = savedPlace();
@@ -4068,6 +4078,25 @@
     var taught = (chatReply || shop || news || game || weather || brainKey()) ? '' : lessonFor(query);
     if (!chatReply && !shop && !news && !game && !weather && !taught) chatReply = justChatting(query);
     var topic = (chatReply || shop || news || game || weather || taught) ? '' : extractTopic(query);
+    // The reply above asked "search for it? yes or no": yes searches for
+    // what they said before, and no drops it.
+    var forced = false;
+    if (asked === 'search') {
+      var earlier = chat.messages[chat.messages.length - 3];
+      if (SAID_YES.test(query) && earlier && earlier.role === 'user' && earlier.text) {
+        chatReply = shop = news = game = weather = null;
+        taught = '';
+        topic = extractTopic(earlier.text) || earlier.text;
+        forced = true;
+      } else if (SAID_NO.test(query)) {
+        shop = news = game = weather = null;
+        taught = topic = '';
+        greeted = true;
+        chatReply = "Okay, I won't search. Tell me what you want in other words and I'll try again.";
+      }
+    }
+    // Not a search and not a question: it asks what was meant.
+    var unsure = !!topic && !forced && !searchAsked(query);
 
     wait(900).then(function () {
       // With a key, the AI brain does everything. It reads each message
@@ -4143,7 +4172,7 @@
           });
         });
       }
-      if (localBridge() && (picture || (!greeted && !shop && !news && !game && !weather))) {
+      if (localBridge() && !forced && (picture || (!greeted && !shop && !news && !game && !weather))) {
         return localCheck().then(function (model) {
           if (!model) return builtIn();
           // Plain talk and pictures are answered straight away. Anything
@@ -4151,7 +4180,7 @@
           // "how tall is mount everest" is looked up as "mount everest".
           // Nor is a question about their own game, or one asking for ideas or advice.
           var own = /\b(?:my|the|this|our|your) games?\b|\bshould (?:i|we)\b|\bideas?\b|\bhelp me\b|\bwhat do you think\b|\bwho are you\b/i.test(query);
-          var about = (picture || own || justChatting(query)) ? '' : (extractTopic(query) || query)
+          var about = (picture || own || justChatting(query) || !searchAsked(query)) ? '' : (extractTopic(query) || query)
             .replace(/^(?:and |so |but |ok |okay )*(?:how|what|whats|what's|who|whos|who's|when|where|why|which)\b(?:\s+\w+){0,2}?\s+(?:is|are|was|were|does|do|did|can|could|will|would|has|have)\s+(?=\S)/i, '')
             .replace(/[?!.]+$/, '').trim();
           pending.firstChild.textContent = picture ? 'Looking at the picture on this laptop…'
@@ -4242,6 +4271,11 @@
           ? 'Searching ' + shop.store.name + ' for "' + shorten(shop.topic, 60) + '"…'
           : 'Opening ' + shop.store.name + '…';
         return wait(700).then(function () { return storeReply(shop.store, shop.topic); });
+      }
+      if (unsure) {
+        return { role: 'agent', text: 'I\'m not sure what you mean by "' + shorten(query, 80) + '".',
+                 detail: 'Do you want me to search the web for it? Say yes or no. Or tell me in other words.',
+                 asks: 'search' };
       }
       pending.firstChild.textContent = 'Searching for "' + shorten(topic, 60) + '"…';
       return Promise.all([searchWeb(topic), wait(700)]).then(function (done) { return done[0]; });
@@ -4685,7 +4719,7 @@
       if (message.by === 'laptop' || message.by === 'gemini') copy.by = message.by;
       if (typeof message.askGemini === 'string' && message.askGemini) copy.askGemini = text(message.askGemini, 2000);
       if (message.detail) copy.detail = text(message.detail, 2000);
-      if (message.asks === 'game' || message.asks === 'place') copy.asks = message.asks;
+      if (message.asks === 'game' || message.asks === 'place' || message.asks === 'search') copy.asks = message.asks;
       if (typeof message.code === 'string' && message.code.length <= MAX_CODE && gameCode(message.code)) {
         copy.code = message.code;
       }
