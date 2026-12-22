@@ -3428,14 +3428,14 @@
     '- Keep it family-friendly.'
   ].join('\n');
   // The laptop's code-writing AI writes a game. Settles with { code } or { fault }.
-  function localWrite(wanted, model, onPiece) {
+  function localWrite(wanted, model, onPiece, ask) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve({ fault: 'offline' });
     var id = nextWriting++;
     writing[id] = onPiece;
     return Promise.resolve(bridge.postMessage({
       type: 'chat', model: model, long: true, stream: id,
-      messages: [{ role: 'system', content: LOCAL_GAME_BRIEF }, { role: 'user', content: 'Make this game: ' + wanted }]
+      messages: [{ role: 'system', content: LOCAL_GAME_BRIEF }, { role: 'user', content: ask || 'Make this game: ' + wanted }]
     })).then(function (said) {
       delete writing[id];
       var code = gameCode(said && said.text);
@@ -3475,6 +3475,7 @@
   function localBrief(looked, topic) {
     return [
       'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
+      TONE[0], TONE[1], TONE[2],
       looked
         ? 'You run on the laptop itself. A web search was just done for you, and what it found is in the notes at the end.'
         : 'You run on the laptop itself and cannot use the internet right now.',
@@ -3552,15 +3553,57 @@
     });
   }
 
+  // ---- Changing a game that was already made ----
+  // The newest game in a chat that is kept as code: one an AI wrote, or one
+  // of the built-in games that are whole pages. null if there is none.
+  function lastGame(messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      var message = messages[i];
+      if (typeof message.code === 'string' && message.code) return message.code;
+      if (typeof message.game === 'string' && MADE_GAMES[message.game]) return MADE_GAMES[message.game];
+    }
+    return null;
+  }
+  // Does this message ask for a change to the game, not for a new game?
+  var EDIT_NEW = /\b(?:new|another|different)\b[^.]*\bgame\b|^(?:please\s+)?(?:make|build|create|write)\s+(?:me\s+)?(?:a|an)\b/i;
+  var EDIT_ASK = /^(?:please\s+|can you\s+|could you\s+|now\s+|and\s+|ok\s+|okay\s+)*(?:make (?:it|the|this|that|them|my)|change|add|fix|remove|take out|give|turn|let|speed|slow|improve|update|put)\b|\b(?:faster|slower|bigger|smaller|harder|easier|broken|doesn'?t work|not working|won'?t (?:start|work|move))\b/i;
+  function editAsked(message) { return EDIT_ASK.test(message.trim()) && !EDIT_NEW.test(message.trim()); }
+  function editAsk(code, change) {
+    return 'Here is a game:\n\n' + code + '\n\nChange it like this: ' + change +
+           '\n\nKeep everything else working. Reply with the complete changed HTML document and nothing else.';
+  }
+  // Gemini changes a game. Settles like brainWrite.
+  function brainEdit(code, change) {
+    return brainAsk({
+      systemInstruction: { parts: [{ text: GAME_BRIEF }] },
+      contents: [{ role: 'user', parts: [{ text: editAsk(code, change) }] }]
+    }, 150000).then(function (asked) {
+      if (asked.fault) return asked;
+      var made = gameCode(answerText(asked.candidate));
+      if (made && made.length <= MAX_CODE) return { code: made };
+      return { fault: asked.candidate.finishReason === 'MAX_TOKENS' || made ? 'long' : 'empty' };
+    });
+  }
+  // The laptop's code-writing AI can only rewrite a short game in good time.
+  var LOCAL_EDIT_MOST = 7000;
+
   // With a key, everything that isn't a game is answered by Gemini, which
   // can look things up with Google Search.
   var MAX_ANSWER = 8000;
+  // How it talks, whichever AI is answering.
+  var TONE = [
+    'Talk the way Claude does: warm, clear and thoughtful, like a kind and clever friend. Say what you think plainly, ' +
+      'give the reason in a sentence when it helps, admit it when you are not sure, and never show off or use big words.',
+    'You are Laptop Agent, not Claude. If asked who you are, say you are Laptop Agent.',
+    'You can help with games too: ideas for one, how to play, what to change, and why one might be broken.'
+  ];
   function chatBrief() {
     var place = savedPlace();
     var taught = lessonLines();
     if (taught.length) taught[0] += ' When they ask you to make a game, put any lessons that fit into the game description.';
     return [
-      'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.',
+      'You are Laptop Agent, a friendly helper in a chat on someone\'s laptop.'
+    ].concat(TONE).concat([
       'Answer what was asked, clearly and briefly. Use short paragraphs, and a list only when it helps.',
       'Use Google Search for anything that changes: news, weather, prices, scores, opening hours and recent events.',
       'Write simple Markdown only: **bold**, *italics*, lists with "- " or "1. ", and [links](https://...). No tables, headings, images or code blocks, unless code is asked for.',
@@ -3571,10 +3614,12 @@
       'If they are only talking about a game, planning one, or say they will send you something first (like pictures, a story or rules), ' +
         'do not make it yet. Say that sounds good, tell them you will make it when they send it, and ask a short question about anything you still need.',
       'When it is unclear whether they want the game now, ask them instead of making it.',
+      'If a game was already made in this chat and they ask to change it, fix it or add something to it, reply with nothing but one line: ' +
+        'EDIT_GAME: followed by a full description of the change they want. The game is then changed for them.',
       'You cannot make pictures or image files here. Games you write draw things with shapes, colours and emoji. Say so if they ask for pictures.',
       'Today is ' + new Date().toDateString() + '.' +
         (place && place.name ? ' When no place is given for the weather, use ' + place.name + '.' : '')
-    ].concat(taught).join('\n');
+    ]).concat(taught).join('\n');
   }
   // The chat so far, as Gemini wants it: turns that start with the person
   // and take turns.
@@ -3613,6 +3658,8 @@
       var text = answerText(asked.candidate).slice(0, MAX_ANSWER);
       if (!text) return { fault: 'blank' };
       // The AI decided a game should be made now, and described it.
+      var change = text.match(/EDIT_GAME:\s*([\s\S]+)/);
+      if (change && change[1].trim()) return { editGame: change[1].trim().slice(0, 2000) };
       var wants = text.match(/MAKE_GAME:\s*([\s\S]+)/);
       if (wants && wants[1].trim()) return { makeGame: wants[1].trim().slice(0, 2000) };
       var seen = {};
@@ -4033,6 +4080,24 @@
             return limitReply({ role: 'agent', notice: true,
                      text: said.fault === 'refused' ? "Google's AI wouldn't answer that one." : brainFaultText(said) }, said, query);
           }
+          // A change to the game already in this chat.
+          var before = said.editGame ? lastGame(chat.messages) : null;
+          if (said.editGame && before) {
+            pending.firstChild.textContent = 'Changing your game…';
+            var waiting = setTimeout(function () {
+              pending.firstChild.textContent = 'Still changing your game. This can take a minute…';
+            }, 12000);
+            return brainEdit(before, said.editGame).then(function (made) {
+              clearTimeout(waiting);
+              if (made.code) {
+                return { role: 'agent', text: "Here's your game with that change.",
+                         detail: 'Click the game first so the keys work. If something is off, tell me what to fix.',
+                         code: made.code, by: 'gemini' };
+              }
+              return limitReply({ role: 'agent', text: brainFaultText(made), notice: true }, made, query);
+            });
+          }
+          if (said.editGame) said.makeGame = said.editGame;
           if (!said.makeGame) return { role: 'agent', text: said.text, rich: true, by: 'gemini', items: said.items };
           var title = game && game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
           pending.firstChild.textContent = 'Writing your ' + title + '…';
@@ -4053,13 +4118,40 @@
       // With no key, inside Hig Code Terminal, the AI on this laptop answers
       // what the built-in helpers can't: anything but hellos, games, weather,
       // news and shopping. If it isn't there, the built-in answers are used.
+      // With no key: a change to the game already in this chat is done by
+      // the laptop's code-writing AI.
+      var old = (!picture && !greeted && localBridge() && editAsked(query)) ? lastGame(chat.messages.slice(-7)) : null;
+      if (old) {
+        return localCoder().then(function (coder) {
+          if (!coder || old.length > LOCAL_EDIT_MOST) {
+            return { role: 'agent', text: coder
+              ? 'That game is too big for the AI on this laptop to change. Turn on the AI brain on the chats page and ask again, and it will change it.'
+              : 'To change a game I need an AI brain. Turn it on from the chats page, then ask again.' };
+          }
+          var letters = 0;
+          pending.firstChild.textContent = 'Changing your game on this laptop. This takes a few minutes…';
+          return localWrite('', coder, function (piece) {
+            letters += piece.length;
+            if (pending.parentNode === messagesBox) {
+              pending.firstChild.textContent = 'Changing your game on this laptop… ' + letters + ' letters so far. This takes a few minutes.';
+            }
+          }, editAsk(old, query)).then(function (made) {
+            if (!made.code) return { role: 'agent', text: "I couldn't change the game that time. Ask again and I will have another go." };
+            return { role: 'agent', text: "Here's your game with that change, done by the AI on this laptop.",
+                     detail: 'Click the game first so the keys work. A small AI changed it, so check it still works. If not, tell me what to fix.',
+                     code: made.code, by: 'laptop' };
+          });
+        });
+      }
       if (localBridge() && (picture || (!greeted && !shop && !news && !game && !weather))) {
         return localCheck().then(function (model) {
           if (!model) return builtIn();
           // Plain talk and pictures are answered straight away. Anything
           // else is looked up on the web first, so it knows the real world.
           // "how tall is mount everest" is looked up as "mount everest".
-          var about = (picture || justChatting(query)) ? '' : (extractTopic(query) || query)
+          // Nor is a question about their own game, or one asking for ideas or advice.
+          var own = /\b(?:my|the|this|our|your) games?\b|\bshould (?:i|we)\b|\bideas?\b|\bhelp me\b|\bwhat do you think\b|\bwho are you\b/i.test(query);
+          var about = (picture || own || justChatting(query)) ? '' : (extractTopic(query) || query)
             .replace(/^(?:and |so |but |ok |okay )*(?:how|what|whats|what's|who|whos|who's|when|where|why|which)\b(?:\s+\w+){0,2}?\s+(?:is|are|was|were|does|do|did|can|could|will|would|has|have)\s+(?=\S)/i, '')
             .replace(/[?!.]+$/, '').trim();
           pending.firstChild.textContent = picture ? 'Looking at the picture on this laptop…'
