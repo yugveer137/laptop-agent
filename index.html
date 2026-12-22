@@ -3603,8 +3603,13 @@
   var TWEAK_OFF = /\b(?:remove|stop|turn off|take (?:out|away)|delete|get rid of|no more|without)\b/i;
   function gameTweak(messages, message) {
     var last = lastGameMessage(messages);
-    if (!last || last.game !== 'racing3d') return null;
-    var city = last.scene === 'city', roads = city && last.roads === true, rain = last.rain === true;
+    if (!last) return null;
+    // The racing game after an AI add-on is kept as code, with the same switches in it.
+    var kept = typeof last.code === 'string' && last.code.indexOf('var RAIN = ') !== -1 && last.code.indexOf('var CITY = ') !== -1;
+    if (!kept && last.game !== 'racing3d') return null;
+    var city = kept ? last.code.indexOf('var CITY = true;') !== -1 : last.scene === 'city';
+    var roads = city && (kept ? last.code.indexOf('var ROADS = true;') !== -1 : last.roads === true);
+    var rain = kept ? last.code.indexOf('var RAIN = true;') !== -1 : last.rain === true;
     var off = TWEAK_OFF.test(message), text, detail = 'Press "Play this game", then Start.';
     if (TWEAK_RAIN.test(message)) {
       rain = !off;
@@ -3629,6 +3634,12 @@
         detail = 'Press "Play this game", then Start. You drive into City 1 after a few seconds, then open country, then City 2. Want anything else added?';
       }
     } else return null;
+    if (kept) {
+      return { role: 'agent', text: text, detail: detail, by: last.by,
+               code: last.code.replace(/var CITY = (?:true|false);/, 'var CITY = ' + city + ';')
+                              .replace(/var ROADS = (?:true|false);/, 'var ROADS = ' + roads + ';')
+                              .replace(/var RAIN = (?:true|false);/, 'var RAIN = ' + rain + ';') };
+    }
     var reply = { role: 'agent', text: text, detail: detail, game: 'racing3d' };
     if (city) reply.scene = 'city';
     if (roads) reply.roads = true;
@@ -3657,6 +3668,84 @@
   }
   // The laptop's code-writing AI can only rewrite a short game in good time.
   var LOCAL_EDIT_MOST = 7000;
+  // A bigger game it adds to instead: it writes one small function that
+  // draws the new thing on top of the game, every frame.
+  var LOCAL_ADDON_BRIEF = [
+    'You add things to a canvas game by drawing on top of it.',
+    'Reply with one JavaScript function and nothing else: no explanation and no Markdown.',
+    'It must be exactly this shape: function addOn(ctx, W, H, t) { ... }',
+    '- It is called every frame, after the game has drawn its own picture.',
+    '- ctx is the 2D canvas context. W and H are the canvas width and height in pixels. t is the time in seconds since the game started.',
+    '- Draw what is asked for with shapes, colours and emoji (ctx.fillText). Size things from W and H so they fit any screen. Make it move using t.',
+    '- Keep anything you need between frames on addOn.state (it starts undefined).',
+    '- Use no other globals, no DOM, no images, no sounds and no network. Do not clear the canvas.',
+    '- Keep it under 40 lines. Make sure every variable is defined. Keep it family-friendly.',
+    '- If what is asked for cannot be done by drawing on top, like changing the speed, the controls or the rules, reply with only the word CANNOT.'
+  ].join('\n');
+  var MAX_ADDON = 6000;
+  // The add-on function out of an AI's reply: '' if there is none that
+  // reads as JavaScript, 'CANNOT' if it said drawing can't do it.
+  function addOnCode(text) {
+    var answer = String(text || '');
+    var start = answer.indexOf('function addOn'), end = answer.lastIndexOf('}');
+    if (start === -1 || end < start) return /\bCANNOT\b/.test(answer) ? 'CANNOT' : '';
+    var code = answer.slice(start, end + 1);
+    if (code.length > MAX_ADDON || /<\/?script/i.test(code)) return '';
+    try { new Function(code); } catch (error) { return ''; }
+    return code;
+  }
+  // A game page with an add-on in it. The add-on draws on the game's canvas
+  // right after each frame of the game; if it breaks, it stops and the game goes on.
+  function withAddOn(page, code) {
+    var script = '<script>(function () {\n' + code + '\n' +
+      'var raf = window.requestAnimationFrame, began = 0, seen = 0, dead = false;\n' +
+      'function draw(now) {\n' +
+      '  if (dead) return;\n' +
+      '  var c = document.querySelector("canvas"), ctx = c && c.getContext("2d");\n' +
+      '  if (!ctx) return;\n' +
+      '  if (!began) began = now;\n' +
+      '  ctx.save();\n' +
+      '  try {\n' +
+      '    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.lineWidth = 1;\n' +
+      '    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.beginPath();\n' +
+      '    addOn(ctx, c.width, c.height, (now - began) / 1000);\n' +
+      '  } catch (error) { dead = true; }\n' +
+      '  ctx.restore();\n' +
+      '}\n' +
+      'window.requestAnimationFrame = function (step) {\n' +
+      '  return raf.call(window, function (now) { seen = now; step(now); draw(now); });\n' +
+      '};\n' +
+      '(function own(now) { if (now && now - seen > 500) draw(now); raf.call(window, own); }());\n' +
+      '}());<\/script>\n';
+    var at = page.search(/<script[\s>]/i);
+    if (at === -1) at = page.search(/<\/body>/i);
+    if (at === -1) at = page.length;
+    return page.slice(0, at) + script + page.slice(at);
+  }
+  // The laptop's code-writing AI writes an add-on. Settles with { code },
+  // { cannot: true } or { fault }.
+  function localAddOn(change, model, onPiece) {
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve({ fault: 'offline' });
+    var id = nextWriting++;
+    writing[id] = onPiece;
+    return Promise.resolve(bridge.postMessage({
+      type: 'chat', model: model, long: true, stream: id,
+      messages: [{ role: 'system', content: LOCAL_ADDON_BRIEF }, { role: 'user', content: 'Add this to the game: ' + change }]
+    })).then(function (said) {
+      delete writing[id];
+      var code = addOnCode(said && said.text);
+      return code === 'CANNOT' ? { cannot: true } : code ? { code: code } : { fault: 'empty' };
+    }, function () {
+      delete writing[id];
+      return { fault: 'offline' };
+    });
+  }
+  // What a built-in game is called, like "snake".
+  function gameName(key) {
+    for (var i = 0; i < GAME_KINDS.length; i++) if (GAME_KINDS[i].key === key) return GAME_KINDS[i].name;
+    return String(key || '');
+  }
 
   // With a key, everything that isn't a game is answered by Gemini, which
   // can look things up with Google Search.
@@ -4163,6 +4252,8 @@
     wait(900).then(function () {
       // An add-on Laptop Agent knows how to build itself comes first.
       var tweak = (!picture && (editAsked(query) || tweakAsked(query))) ? gameTweak(chat.messages.slice(-7), query) : null;
+      // Is this message asking for a change to the game in this chat?
+      var changing = !picture && !greeted && (editAsked(query) || (tweakAsked(query) && !game));
       if (tweak) {
         pending.firstChild.textContent = 'Changing your game…';
         return wait(1200).then(function () { return tweak; });
@@ -4194,7 +4285,12 @@
               return limitReply({ role: 'agent', text: brainFaultText(made), notice: true }, made, query);
             });
           }
-          if (said.editGame) said.makeGame = said.editGame;
+          // A built-in game that isn't kept as code is written again, with the change in it.
+          if (said.editGame) {
+            var builtGame = lastGameMessage(chat.messages.slice(-7));
+            said.makeGame = builtGame && builtGame.game
+              ? 'A ' + gameName(builtGame.game) + ' game, with this change: ' + said.editGame : said.editGame;
+          }
           if (!said.makeGame) return { role: 'agent', text: said.text, rich: true, by: 'gemini', items: said.items };
           var title = game && game.wanted ? shorten(game.wanted, 40) + ' game' : 'game';
           pending.firstChild.textContent = 'Writing your ' + title + '…';
@@ -4217,25 +4313,51 @@
       // news and shopping. If it isn't there, the built-in answers are used.
       // With no key: a change to the game already in this chat is done by
       // the laptop's code-writing AI.
-      var old = (!picture && !greeted && localBridge() && editAsked(query)) ? lastGame(chat.messages.slice(-7)) : null;
-      if (old) {
+      var lastOne = (changing && localBridge()) ? lastGameMessage(chat.messages.slice(-7)) : null;
+      if (lastOne) {
+        var old = lastGame([lastOne]);
         return localCoder().then(function (coder) {
-          if (!coder || old.length > LOCAL_EDIT_MOST) {
-            return { role: 'agent', text: coder
-              ? 'That game is too big for the AI on this laptop to change. Turn on the AI brain on the chats page and ask again, and it will change it.'
-              : 'To change a game I need an AI brain. Turn it on from the chats page, then ask again.' };
+          if (!coder) {
+            return { role: 'agent', text: 'To change a game I need an AI brain. Turn it on from the chats page, then ask again.' };
           }
           var letters = 0;
-          pending.firstChild.textContent = 'Changing your game on this laptop. This takes a few minutes…';
-          return localWrite('', coder, function (piece) {
+          function count(piece) {
             letters += piece.length;
             if (pending.parentNode === messagesBox) {
               pending.firstChild.textContent = 'Changing your game on this laptop… ' + letters + ' letters so far. This takes a few minutes.';
             }
-          }, editAsk(old, query)).then(function (made) {
-            if (!made.code) return { role: 'agent', text: "I couldn't change the game that time. Ask again and I will have another go." };
-            return { role: 'agent', text: "Here's your game with that change, done by the AI on this laptop.",
-                     detail: 'Click the game first so the keys work. A small AI changed it, so check it still works. If not, tell me what to fix.',
+          }
+          var failed = { role: 'agent', text: "I couldn't change the game that time. Ask again and I will have another go." };
+          pending.firstChild.textContent = 'Changing your game on this laptop. This takes a few minutes…';
+          // A short game is written again, whole, with the change in it.
+          if (old && old.length <= LOCAL_EDIT_MOST) {
+            return localWrite('', coder, count, editAsk(old, query)).then(function (made) {
+              if (!made.code) return failed;
+              return { role: 'agent', text: "Here's your game with that change, done by the AI on this laptop.",
+                       detail: 'Click the game first so the keys work. A small AI changed it, so check it still works. If not, tell me what to fix.',
+                       code: made.code, by: 'laptop' };
+            });
+          }
+          // A big game gets the new thing drawn on top of it.
+          if (old) {
+            return localAddOn(query, coder, count).then(function (made) {
+              if (made.cannot) {
+                return { role: 'agent', text: 'On a game this big, the AI on this laptop can only draw new things onto it. It cannot change the speed, the controls or the rules.',
+                         detail: 'Turn on the AI brain on the chats page and ask again, and it will make that change.' };
+              }
+              if (!made.code) return failed;
+              var added = withAddOn(old, made.code);
+              if (added.length > MAX_CODE) return failed;
+              return { role: 'agent', text: 'Done! The AI on this laptop added that to your game.',
+                       detail: 'It is drawn on top of the game, so it is for looks and does not change the rules. A small AI drew it. If it looks wrong, ask again or tell me what to fix.',
+                       code: added, by: 'laptop' };
+            });
+          }
+          // A built-in game that isn't kept as code is written again, with the change in it.
+          return localWrite(gameName(lastOne.game) + ' game. It must also have this: ' + query, coder, count).then(function (made) {
+            if (!made.code) return failed;
+            return { role: 'agent', text: "Here's a new " + gameName(lastOne.game) + ' game with that in it, written by the AI on this laptop.',
+                     detail: 'Click the game first so the keys work. A small AI wrote it, so it may be simpler than the one before. If it is broken, ask again.',
                      code: made.code, by: 'laptop' };
           });
         });
@@ -4310,9 +4432,9 @@
       if (chatReply) return { role: 'agent', text: chatReply };
       if (taught) return { role: 'agent', text: 'You taught me this:', detail: taught };
       // A change to the game in this chat is never a web search.
-      if (!game && !weather && !shop && !news && editAsked(query) && lastGameMessage(chat.messages.slice(-7))) {
+      if (!weather && !shop && !news && changing && lastGameMessage(chat.messages.slice(-7))) {
         return { role: 'agent', text: "I can't make that change to the game by myself yet.",
-                 detail: 'Turn on the AI brain on the chats page and ask again, and it will change the game for you. By myself I can add cities, roads and rain to the 3D car racing game.' };
+                 detail: 'To add anything you type, I need an AI. Turn on the AI brain on the chats page, or use me inside Hig Code Terminal with the laptop brain. Then ask again. By myself I can add cities, roads and rain to the 3D car racing game.' };
       }
       if (game) {
         if (!game.kind) return gameMenuReply(game);
