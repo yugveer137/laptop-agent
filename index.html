@@ -3015,7 +3015,154 @@
     };
   }
 
+  // ---- Game maker ----
+  // Makes a game out of whatever was named, with no AI: it works out who
+  // you are, how you move, where it happens, what to pick up and what to
+  // stay away from, and fills those into one small game page.
+  var MAKER_PAGE = "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\nhtml,body{margin:0;height:100%;background:#0b1016;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}\ncanvas{display:block;width:100%;height:100%;touch-action:none}\n#o{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:rgba(8,10,18,.72);padding:16px;box-sizing:border-box}\n#o h1{margin:0 0 8px;font-size:26px}\n#o p{margin:4px 0;max-width:420px;opacity:.92;line-height:1.35}\n#b{margin-top:14px;padding:10px 22px;border:0;border-radius:10px;background:#6cb8a0;color:#06261c;font-size:17px;font-weight:700;cursor:pointer}\n#h{position:absolute;left:10px;top:8px;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}\n<\/style>\n<\/head>\n<body>\n<canvas id=\"c\"><\/canvas>\n<div id=\"h\"><\/div>\n<div id=\"o\"><h1 id=\"t\"><\/h1><p id=\"s\"><\/p><p id=\"k\"><\/p><button id=\"b\">Start<\/button><\/div>\n<script>\n(function () {\n  // What this game is: who you are, what you pick up, what to stay away\n  // from, how you move and where it happens. Laptop Agent fills this in.\n  var S = /*SPEC*/{};\n  function $(id) { return document.getElementById(id); }\n  var c = $('c'), x = c.getContext('2d'), o = $('o'), b = $('b'), hud = $('h'), W, H, U;\n  function size() { W = c.width = innerWidth; H = c.height = innerHeight; U = Math.max(26, Math.min(W, H) * 0.1); }\n  size();\n  addEventListener('resize', size);\n  $('t').textContent = S.title; $('s').textContent = S.how; $('k').textContent = S.keys;\n\n  var hero, things, shots, score, lives, clock, playing = false, last = 0, keys = {}, aim = null;\n  var hurt = 0, glow = 0, spawn = 0, fire = 0, scroll = 0, faceRight = true;\n  function pick(list) { return list[Math.floor(Math.random() * list.length)]; }\n  function roadL() { return W / 2 - Math.min(W * 0.4, 280); }\n  function roadR() { return W / 2 + Math.min(W * 0.4, 280); }\n  function addGood() {\n    things.push({ good: true, e: pick(S.goods), r: 0, x: U + Math.random() * (W - 2 * U), y: U * 1.6 + Math.random() * (H - 3 * U) });\n  }\n  function add() {\n    var good = Math.random() < 0.36, one = good ? pick(S.goods) : pick(S.bads);\n    var fast = (0.26 + Math.random() * 0.22) * (1 + clock / 45) * S.pace, made;\n    if (S.mode === 'fly') {\n      made = { x: W + U, y: U + Math.random() * (H - 2 * U), vx: -fast * W, vy: 0 };\n    } else if (S.mode === 'road') {\n      made = { x: roadL() + U * 0.6 + Math.random() * (roadR() - roadL() - U * 1.2), y: -U, vx: 0, vy: fast * H };\n    } else {\n      var edge = Math.floor(Math.random() * 4);\n      made = { x: edge === 0 ? -U : edge === 1 ? W + U : Math.random() * W, y: edge === 2 ? -U : edge === 3 ? H + U : Math.random() * H,\n               chase: fast * Math.min(W, H) * 0.5 };\n      good = false; one = pick(S.bads);\n    }\n    made.good = good; made.e = good ? one : one[0]; made.r = good ? 0 : one[1]; made.ph = Math.random() * 6.28;\n    things.push(made);\n  }\n  function start() {\n    hero = S.mode === 'fly' ? { x: W * 0.2, y: H / 2 } : S.mode === 'road' ? { x: W / 2, y: H * 0.8 } : { x: W / 2, y: H / 2 };\n    things = []; shots = []; score = 0; lives = 3; clock = 0; hurt = 0; glow = 0; spawn = 0.6; fire = 0; aim = null;\n    if (S.mode === 'roam') for (var i = 0; i < 5; i++) addGood();\n    playing = true;\n    o.style.display = 'none';\n  }\n  b.onclick = start;\n  addEventListener('keydown', function (e) {\n    keys[e.key] = true;\n    if (e.key.indexOf('Arrow') === 0) { aim = null; e.preventDefault(); }\n  });\n  addEventListener('keyup', function (e) { keys[e.key] = false; });\n  addEventListener('mousemove', function (e) { aim = { x: e.clientX, y: e.clientY }; });\n  c.addEventListener('touchmove', function (e) { aim = { x: e.touches[0].clientX, y: e.touches[0].clientY }; e.preventDefault(); }, { passive: false });\n\n  function near(one, two, reach) { var dx = one.x - two.x, dy = one.y - two.y; return dx * dx + dy * dy < reach * reach; }\n  function update(dt) {\n    clock += dt;\n    var was = hero.x, step = Math.max(W, H) * 0.9 * dt, moveX = S.mode !== 'fly' || true, moveY = S.mode !== 'road';\n    if (aim) {\n      hero.x += (aim.x - hero.x) * Math.min(1, dt * 8);\n      if (moveY) hero.y += (aim.y - hero.y) * Math.min(1, dt * 8);\n    } else {\n      if (keys.ArrowLeft) hero.x -= step;\n      if (keys.ArrowRight) hero.x += step;\n      if (moveY && keys.ArrowUp) hero.y -= step;\n      if (moveY && keys.ArrowDown) hero.y += step;\n    }\n    var minX = S.mode === 'road' ? roadL() + U * 0.5 : U * 0.6, maxX = S.mode === 'road' ? roadR() - U * 0.5 : S.mode === 'fly' ? W * 0.6 : W - U * 0.6;\n    hero.x = Math.max(minX, Math.min(maxX, hero.x));\n    hero.y = Math.max(U * 0.9, Math.min(H - U * 0.6, hero.y));\n    if (Math.abs(hero.x - was) > 0.5) faceRight = hero.x > was;\n    scroll += dt * (1 + clock / 45) * S.pace;\n\n    spawn -= dt;\n    var bads = things.filter(function (one) { return !one.good; }).length;\n    if (spawn <= 0 && (S.mode !== 'roam' || bads < 6)) {\n      add();\n      spawn = (S.mode === 'roam' ? 2.1 : 0.72) / (1 + clock / 50) / S.pace * (0.7 + Math.random() * 0.6);\n    }\n    if (S.shoot) {\n      fire -= dt;\n      if (fire <= 0) {\n        fire = 0.34;\n        var shot = { x: hero.x, y: hero.y, vx: 0, vy: 0 }, quick = Math.max(W, H) * 1.1;\n        if (S.mode === 'fly') shot.vx = quick; else if (S.mode === 'road') shot.vy = -quick;\n        else {\n          var target = null, best = 1e12;\n          things.forEach(function (one) {\n            var far = (one.x - hero.x) * (one.x - hero.x) + (one.y - hero.y) * (one.y - hero.y);\n            if (!one.good && far < best) { best = far; target = one; }\n          });\n          if (target) { var len = Math.sqrt(best) || 1; shot.vx = (target.x - hero.x) / len * quick; shot.vy = (target.y - hero.y) / len * quick; }\n          else shot = null;\n        }\n        if (shot) shots.push(shot);\n      }\n    }\n    for (var s = shots.length - 1; s >= 0; s--) {\n      var flying = shots[s];\n      flying.x += flying.vx * dt; flying.y += flying.vy * dt;\n      if (flying.x < -U || flying.x > W + U || flying.y < -U || flying.y > H + U) { shots.splice(s, 1); continue; }\n      for (var k = things.length - 1; k >= 0; k--) {\n        if (!things[k].good && near(flying, things[k], U * 0.6)) { things.splice(k, 1); shots.splice(s, 1); score++; glow = 0.2; break; }\n      }\n    }\n    for (var i = things.length - 1; i >= 0; i--) {\n      var one = things[i];\n      if (one.chase) {\n        var dx = hero.x - one.x, dy = hero.y - one.y, long = Math.sqrt(dx * dx + dy * dy) || 1;\n        one.x += dx / long * one.chase * dt; one.y += dy / long * one.chase * dt;\n      } else if (one.vx || one.vy) {\n        one.x += one.vx * dt; one.y += one.vy * dt;\n        if (S.wave && !one.good) {\n          if (S.mode === 'fly') one.y += Math.sin(clock * 2.4 + one.ph) * U * 1.6 * dt;\n          else one.x = Math.max(roadL() + U * 0.5, Math.min(roadR() - U * 0.5, one.x + Math.sin(clock * 2.4 + one.ph) * U * 1.6 * dt));\n        }\n      }\n      if (near(one, hero, U * 0.72)) {\n        things.splice(i, 1);\n        if (one.good) { score++; glow = 0.25; if (S.mode === 'roam') addGood(); }\n        else { lives--; hurt = 0.5; }\n        continue;\n      }\n      if (!one.chase && (one.x < -U * 2 || one.y > H + U * 2)) things.splice(i, 1);\n    }\n    if (lives <= 0) {\n      playing = false;\n      $('t').textContent = 'Game over';\n      $('s').textContent = 'You scored ' + score + '.';\n      $('k').textContent = '';\n      b.textContent = 'Play again';\n      o.style.display = 'flex';\n    }\n  }\n\n  function emoji(what, ex, ey, big, turn, flip) {\n    x.save();\n    x.translate(ex, ey);\n    if (flip) x.scale(-1, 1);\n    if (turn) x.rotate(turn);\n    x.font = big + 'px serif';\n    x.fillStyle = '#000';\n    x.textAlign = 'center'; x.textBaseline = 'middle';\n    x.fillText(what, 0, 0);\n    x.restore();\n  }\n  // A number that looks random but is the same every time for the same n.\n  function fixed(n) { var v = Math.sin(n * 127.1) * 43758.5; return v - Math.floor(v); }\n  function back() {\n    var i, tall, slide;\n    if (S.back === 'space') {\n      x.fillStyle = '#05060f'; x.fillRect(0, 0, W, H);\n      x.fillStyle = '#fff';\n      for (i = 0; i < 90; i++) {\n        slide = scroll * W * (0.05 + fixed(i) * 0.12);\n        if (S.mode === 'fly') x.fillRect(((fixed(i + 9) * W - slide) % W + W) % W, fixed(i + 40) * H, 2, 2);\n        else x.fillRect(fixed(i + 9) * W, (fixed(i + 40) * H + slide) % H, 2, 2);\n      }\n    } else if (S.back === 'sea') {\n      var sea = x.createLinearGradient(0, 0, 0, H);\n      sea.addColorStop(0, '#1479a8'); sea.addColorStop(1, '#062743');\n      x.fillStyle = sea; x.fillRect(0, 0, W, H);\n      x.fillStyle = 'rgba(255,255,255,.22)';\n      for (i = 0; i < 26; i++) {\n        x.beginPath();\n        x.arc(((fixed(i) * W - scroll * W * 0.2) % W + W) % W, ((fixed(i + 7) * H - clock * H * (0.04 + fixed(i + 3) * 0.06)) % H + H) % H, 3 + fixed(i + 5) * 5, 0, 6.283);\n        x.fill();\n      }\n      x.fillStyle = '#c9b27a'; x.fillRect(0, H - U * 0.5, W, U * 0.5);\n    } else if (S.back === 'sky') {\n      var sky = x.createLinearGradient(0, 0, 0, H);\n      sky.addColorStop(0, S.sky[0]); sky.addColorStop(1, S.sky[1]);\n      x.fillStyle = sky; x.fillRect(0, 0, W, H);\n      x.fillStyle = 'rgba(255,255,255,.8)';\n      for (i = 0; i < 7; i++) {\n        var cx = ((fixed(i) * (W + 300) - scroll * W * (0.12 + fixed(i + 2) * 0.1)) % (W + 300) + W + 300) % (W + 300) - 150, cy = fixed(i + 11) * H * 0.7;\n        x.beginPath(); x.ellipse(cx, cy, 70, 22, 0, 0, 6.283); x.ellipse(cx + 40, cy - 14, 44, 20, 0, 0, 6.283); x.fill();\n      }\n      x.fillStyle = S.ground;\n      x.beginPath(); x.moveTo(0, H);\n      for (i = 0; i <= 20; i++) {\n        tall = H - U * 0.5 - Math.abs(Math.sin(i * 0.9 + scroll * 1.5)) * U * 0.9;\n        x.lineTo(i * W / 20, tall);\n      }\n      x.lineTo(W, H); x.fill();\n    } else if (S.back === 'road') {\n      x.fillStyle = S.ground; x.fillRect(0, 0, W, H);\n      for (i = 0; i < 12; i++) {\n        var dy = ((fixed(i) * H + scroll * H * 0.5) % (H + U * 2)) - U;\n        emoji(S.decor[i % S.decor.length], i % 2 ? roadL() - U * (0.8 + fixed(i + 3)) : roadR() + U * (0.8 + fixed(i + 3)), dy, U * 0.8, 0, false);\n      }\n      x.fillStyle = '#4b4e57'; x.fillRect(roadL(), 0, roadR() - roadL(), H);\n      x.fillStyle = '#f2f2f2'; x.fillRect(roadL() - 5, 0, 5, H); x.fillRect(roadR(), 0, 5, H);\n      for (i = -1; i < 12; i++) {\n        var dash = ((i * H / 10 + scroll * H * 0.5) % (H * 1.2) + H * 1.2) % (H * 1.2) - H * 0.1;\n        x.fillRect(roadL() + (roadR() - roadL()) / 3 - 3, dash, 6, H / 22);\n        x.fillRect(roadL() + (roadR() - roadL()) * 2 / 3 - 3, dash, 6, H / 22);\n      }\n    } else {\n      x.fillStyle = S.ground; x.fillRect(0, 0, W, H);\n      x.fillStyle = 'rgba(0,0,0,.12)';\n      for (i = 0; i < 60; i++) { x.beginPath(); x.arc(fixed(i) * W, fixed(i + 21) * H, 3 + fixed(i + 5) * 6, 0, 6.283); x.fill(); }\n      x.globalAlpha = 0.55;\n      for (i = 0; i < 9; i++) emoji(S.decor[i % S.decor.length], fixed(i + 60) * W, fixed(i + 80) * H, U * 0.9, 0, false);\n      x.globalAlpha = 1;\n    }\n  }\n  function frame(now) {\n    var dt = Math.min(0.05, (now - last) / 1000 || 0);\n    last = now;\n    if (playing) update(dt); else scroll += dt * 0.5;\n    back();\n    if (playing) {\n      things.forEach(function (one) {\n        if (one.good) { x.fillStyle = 'rgba(255,230,120,.25)'; x.beginPath(); x.arc(one.x, one.y, U * 0.55, 0, 6.283); x.fill(); }\n        emoji(one.e, one.x, one.y, U * (one.good ? 0.8 : 1), one.r, false);\n      });\n      x.fillStyle = '#ffe66d';\n      shots.forEach(function (one) { x.beginPath(); x.arc(one.x, one.y, U * 0.12, 0, 6.283); x.fill(); });\n      if (glow > 0) { glow -= dt; x.fillStyle = 'rgba(255,230,120,.35)'; x.beginPath(); x.arc(hero.x, hero.y, U * 0.9, 0, 6.283); x.fill(); }\n      if (S.label) {\n        x.fillStyle = S.tint; x.beginPath(); x.arc(hero.x, hero.y, U * 0.62, 0, 6.283); x.fill();\n        x.strokeStyle = '#fff'; x.lineWidth = 3; x.stroke();\n        x.fillStyle = '#fff'; x.font = 'bold ' + Math.max(10, U * (S.label.length > 7 ? 0.2 : 0.28)) + 'px system-ui, sans-serif';\n        x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(S.label, hero.x, hero.y);\n      } else {\n        emoji(S.hero, hero.x, hero.y, U * 1.25, S.turn, S.mode === 'roam' ? (S.flip ? faceRight : false) : S.flip);\n      }\n      if (hurt > 0) { hurt -= dt; x.fillStyle = 'rgba(255,60,60,' + Math.max(0, hurt * 0.8) + ')'; x.fillRect(0, 0, W, H); }\n      hud.textContent = 'Score ' + score + '   Lives ' + '\u2764\ufe0f'.repeat(Math.max(0, lives));\n    } else hud.textContent = '';\n    requestAnimationFrame(frame);\n  }\n  requestAnimationFrame(frame);\n}());\n<\/script>\n<\/body>\n<\/html>\n";
+  // words : picture : kind [: ne when the picture points up and to the right]
+  var MAKER_THINGS = ('airplane|aeroplane|plane|jet|airliner:✈️:air:ne;helicopter|chopper:🚁:air;rocket|spaceship|space ship|shuttle:🚀:space:ne;' +
+    'ufo|saucer:🛸:space;astronaut|spaceman:🧑‍🚀:space;alien:👽:space;satellite:🛰️:space;comet|asteroid|meteor:☄️:bad;' +
+    'balloon:🎈:air;eagle|hawk:🦅:air;owl:🦉:air;duck:🦆:air;parrot:🦜:air;bird:🐦:air;bee:🐝:air;butterfly:🦋:air;dragon:🐉:air;bat:🦇:air;' +
+    'kite:🪁:air;parachute|skydiv\\w*:🪂:air;fairy:🧚:air;angel:👼:air;superhero|hero:🦸:air;witch:🧙:air;drone:🛸:air;' +
+    'shark:🦈:sea;whale:🐳:sea;dolphin:🐬:sea;octopus:🐙:sea;crab:🦀:sea;turtle|tortoise:🐢:sea;sailboat|boat|yacht:⛵:sea;ship|submarine|cruise:🚢:sea;' +
+    'speedboat|jet ski:🚤:sea;mermaid:🧜:sea;seal:🦭:sea;squid:🦑:sea;lobster:🦞:sea;jellyfish:🪼:sea;surf\\w*:🏄:sea;swimmer:🏊:sea;pirate:⛵:sea;fish:🐟:sea;' +
+    'race car|racecar|formula|f1:🏎️:car;taxi|cab:🚕:car;bus:🚌:car;truck|lorry:🚚:car;tractor:🚜:car;police car|cop car|police:🚓:car;ambulance:🚑:car;' +
+    'fire truck|firetruck|fire engine:🚒:car;motorcycle|motorbike:🏍️:car;bicycle|bike|cycling:🚲:car;scooter|moped:🛵:car;train|locomotive:🚂:car;van:🚐:car;' +
+    'skateboard\\w*:🛹:car;jeep:🚙:car;sled|sleigh:🛷:car;ski\\w*:⛷️:car;car:🚗:car;' +
+    'cat|kitten|kitty:🐈:animal;dog|puppy:🐕:animal;horse|pony:🐎:animal;cow:🐄:animal;pig|piggy:🐖:animal;sheep|lamb:🐑:animal;chicken|hen|rooster:🐔:animal;' +
+    'rabbit|bunny:🐇:animal;mouse|rat:🐁:animal;fox:🦊:animal;panda:🐼:animal;bear:🐻:animal;lion:🦁:animal;tiger:🐅:animal;elephant:🐘:animal;monkey:🐒:animal;' +
+    'gorilla|ape:🦍:animal;giraffe:🦒:animal;zebra:🦓:animal;frog|toad:🐸:animal;dinosaur|dino|t-rex|trex:🦖:animal;hedgehog:🦔:animal;squirrel:🐿️:animal;' +
+    'deer|reindeer:🦌:animal;kangaroo:🦘:animal;koala:🐨:animal;llama|alpaca:🦙:animal;camel:🐫:animal;wolf:🐺:animal;crocodile|alligator:🐊:animal;snail:🐌:animal;' +
+    'ant:🐜:animal;ladybug|beetle|bug:🐞:animal;worm:🪱:animal;goat:🐐:animal;hamster:🐹:animal;unicorn:🦄:animal;hippo:🦛:animal;rhino:🦏:animal;sloth:🦥:animal;' +
+    'otter:🦦:animal;flamingo:🦩:animal;peacock:🦚:animal;swan:🦢:animal;penguin:🐧:animal;' +
+    'snake:🐍:bad;spider:🕷️:bad;zombie:🧟:bad;ghost:👻:bad;monster:👾:bad;skeleton:💀:bad;troll|ogre:👹:bad;goblin:👺:bad;vampire:🧛:bad;bomb:💣:bad;' +
+    'fire|flame:🔥:bad;rock|boulder:🪨:bad;volcano:🌋:bad;tornado:🌪️:bad;' +
+    'ninja:🥷:person;princess|queen:👸:person;prince|king:🤴:person;wizard|magician:🧙:person;robot:🤖:person;cowboy:🤠:person;clown:🤡:person;santa:🎅:person;' +
+    'elf:🧝:person;baby:👶:person;farmer:🧑‍🌾:person;chef|cook:🧑‍🍳:person;doctor|nurse:🧑‍⚕️:person;firefighter|fireman:🧑‍🚒:person;detective|spy:🕵️:person;' +
+    'runner|running:🏃:person;dancer|dancing:💃:person;snowman:⛄:person;pumpkin:🎃:person;knight:🤺:person;boy:👦:person;girl:👧:person;' +
+    'pizza:🍕:food;burger|hamburger:🍔:food;apple:🍎:food;banana:🍌:food;cupcake:🧁:food;cake:🍰:food;cookie|biscuit:🍪:food;candy|sweets:🍬:food;' +
+    'donut|doughnut:🍩:food;ice cream:🍦:food;taco:🌮:food;fries|chips:🍟:food;hot dog:🌭:food;cheese:🧀:food;egg:🥚:food;carrot:🥕:food;strawberry:🍓:food;' +
+    'watermelon:🍉:food;chocolate:🍫:food;popcorn:🍿:food;sushi:🍣:food;bread:🍞:food;pancake:🥞:food;lollipop:🍭:food;grape:🍇:food;cherry|cherries:🍒:food;' +
+    'lemon:🍋:food;corn:🌽:food;honey:🍯:food;milk:🥛:food;fruit:🍎:food;vegetable|veggie:🥕:food;food:🍔:food;' +
+    'soccer|football:⚽:thing;basketball:🏀:thing;ball:⚽:thing;coin:🪙:thing;gem|diamond|jewel:💎:thing;treasure|gold|money:💰:thing;key:🔑:thing;star:⭐:thing;' +
+    'heart|love:❤️:thing;flower:🌸:thing;mushroom:🍄:thing;present|gift:🎁:thing;crown:👑:thing;book:📚:thing;teddy|toy:🧸:thing;rainbow:🌈:thing;egg:🥚:thing')
+    .split(';').map(function (entry) {
+      var parts = entry.split(':');
+      return { words: new RegExp('\\b(?:' + parts[0] + ')(?:s|es)?\\b', 'i'), e: parts[1], cat: parts[2], ne: parts[3] === 'ne' };
+    });
+  var MAKER_PLACES = [
+    { words: /\b(?:desert|sand|sahara|cactus)\b/i, ground: '#d8b56a', decor: ['🌵', '🪨'], sky: ['#3f8fd8', '#f6dfa4'] },
+    { words: /\b(?:snow\w*|ice|icy|winter|arctic|frozen|christmas)\b/i, ground: '#dfe9f2', decor: ['⛄', '🌲'], sky: ['#7fa8d6', '#eaf4ff'] },
+    { words: /\b(?:forest|jungle|woods|rainforest)\b/i, ground: '#2f6b3a', decor: ['🌳', '🌲', '🍄'], sky: ['#3f8fd8', '#bfe3ff'] },
+    { words: /\b(?:city|town|downtown|street)\b/i, ground: '#6c7078', decor: ['🏢', '🏠', '🚦'], sky: ['#2a2f6b', '#f39a6b'] },
+    { words: /\b(?:beach|island|tropical)\b/i, ground: '#e3cf93', decor: ['🌴', '🐚'], sky: ['#3f8fd8', '#bfe3ff'] },
+    { words: /\b(?:night|dark|spooky|haunted|halloween|scary)\b/i, ground: '#1d2233', decor: ['🌙', '🪦', '🌲'], sky: ['#070b1d', '#2a2f5c'], night: true },
+    { words: /\b(?:farm\w*|barn|countryside)\b/i, ground: '#5d8f3e', decor: ['🌾', '🌻', '🚜'], sky: ['#3f8fd8', '#bfe3ff'] },
+    { words: /\b(?:lava|volcano)\b/i, ground: '#5a2318', decor: ['🌋', '🔥'], sky: ['#2b0d0d', '#c2491d'] },
+    { words: /\b(?:candy|sweet|sugar)\b/i, ground: '#e58fb5', decor: ['🍭', '🍬'], sky: ['#f7a8d0', '#ffe3f1'] }
+  ];
+  var MAKER_PLAIN = [
+    { ground: '#3f7d46', decor: ['🌳', '🌼', '🪨'], sky: ['#3f8fd8', '#bfe3ff'] },
+    { ground: '#4a8a3c', decor: ['🌲', '🌻', '🍄'], sky: ['#2a2f6b', '#f39a6b'] },
+    { ground: '#5a7f52', decor: ['🌳', '🌷', '🪵'], sky: ['#4aa3e0', '#d4efff'] }
+  ];
+  var MAKER_FLY = /\b(?:fly|flying|flight|flies|sky|air|wings?|soar\w*|glid\w*)\b/i;
+  var MAKER_SWIM = /\b(?:swim\w*|underwater|sea|ocean|div(?:e|ing)|river|lake|water|sail\w*|fishing)\b/i;
+  var MAKER_SPACE = /\b(?:space|galaxy|planets?|moon|mars|asteroids?|orbit|universe)\b/i;
+  var MAKER_DRIVE = /\b(?:driv\w*|rac(?:e|es|ing|er)|road|traffic|highway|rid(?:e|ing)|deliver\w*|chase|parking|taxi)\b/i;
+  var MAKER_SHOOT = /\b(?:shoot\w*|blast\w*|lasers?|war|battle|fight\w*|attack\w*|defen\w*|hunt\w*|invaders?)\b/i;
+  var MAKER_ROAM = /\b(?:maze|explor\w*|adventure|collect\w*|catch\w*|find\w*|escape|survival|surviv\w*|hide|hiding|tag|quest)\b/i;
+  var MAKER_ANY = /\b(?:random|any|anything|whatever|surprise|other|another|different|new|something|cool|fun)\b/i;
+  function makerSpec(wanted) {
+    var phrase = String(wanted || '').replace(/\s+/g, ' ').trim();
+    var total = 0;
+    for (var i = 0; i < phrase.length; i++) total += phrase.charCodeAt(i) * (i + 1);
+    var found = MAKER_THINGS.map(function (thing) {
+      var hit = phrase.match(thing.words);
+      return hit ? { at: hit.index, thing: thing } : null;
+    }).filter(Boolean).sort(function (one, two) { return one.at - two.at; }).map(function (hit) { return hit.thing; });
+    // "A random game": it picks who you are.
+    var lucky = false;
+    if (!found.length && (!phrase || MAKER_ANY.test(phrase))) {
+      var heroes = MAKER_THINGS.filter(function (thing) { return /air|sea|space|car|animal|person/.test(thing.cat); });
+      found = [heroes[Math.floor(Math.random() * heroes.length)]];
+      lucky = true;
+    }
+    var star = found.filter(function (thing) { return /air|sea|space|car|animal|person/.test(thing.cat); })[0] || null;
+    // "A space battle game" names no one, so the way it moves picks who you are.
+    if (!star) {
+      var stand = MAKER_SPACE.test(phrase) ? '🚀' : MAKER_SWIM.test(phrase) ? '🐟' : MAKER_FLY.test(phrase) ? '✈️' : MAKER_DRIVE.test(phrase) ? '🚗' : '';
+      star = MAKER_THINGS.filter(function (thing) { return stand && thing.e === stand; })[0] || null;
+    }
+    var named = found.filter(function (thing) { return thing !== star; });
+    var cat = star ? star.cat : '';
+    var label = '';
+    var hero = star ? star.e : '';
+    if (!star) {
+      var foods = named.filter(function (thing) { return thing.cat === 'food' || thing.cat === 'thing'; });
+      if (foods.length) hero = foods[0].cat === 'food' ? '😋' : '🙂';
+      else if (named.length) hero = '🧑';
+      else {
+        // Nothing it has a picture for: the word itself is who you are.
+        label = (phrase.split(' ').filter(function (word) { return word.length > 2 && !MAKER_ANY.test(word); })[0] || phrase || 'you').slice(0, 10);
+      }
+    }
+    var mode = cat === 'air' || cat === 'sea' || cat === 'space' ? 'fly' : cat === 'car' ? 'road' : 'roam';
+    var back = cat === 'air' ? 'sky' : cat === 'sea' ? 'sea' : cat === 'space' ? 'space' : cat === 'car' ? 'road' : 'land';
+    if (label) { mode = ['fly', 'road', 'roam'][total % 3]; back = ['sky', 'road', 'land'][total % 3]; }
+    if (MAKER_SPACE.test(phrase)) { mode = 'fly'; back = 'space'; }
+    else if (MAKER_SWIM.test(phrase) && cat !== 'air' && cat !== 'space') { mode = 'fly'; back = 'sea'; }
+    else if (MAKER_FLY.test(phrase) && cat !== 'sea' && cat !== 'space') { mode = 'fly'; back = 'sky'; }
+    else if (MAKER_DRIVE.test(phrase) && !/air|sea|space/.test(cat)) { mode = 'road'; back = 'road'; }
+    else if (MAKER_ROAM.test(phrase) && !/air|sea|space|car/.test(cat)) { mode = 'roam'; back = 'land'; }
+    var place = MAKER_PLACES.filter(function (known) { return known.words.test(phrase); })[0] || MAKER_PLAIN[total % MAKER_PLAIN.length];
+    var shoot = MAKER_SHOOT.test(phrase) || (back === 'space' && total % 2 === 0);
+    var quarter = Math.PI / 2;
+    var goods = { sky: ['⭐', '🎈', '🪙'], sea: ['🐚', '💎', '⭐'], space: ['⭐', '💎', '🔋'], road: ['⛽', '🪙', '⭐'], land: ['🍎', '🪙', '⭐'] }[back];
+    var bads = { sky: [['⛈️', 0], ['🌪️', 0], ['🦅', 0]], sea: [['🦈', 0], ['🐡', 0], ['⚓', 0]], space: [['☄️', 0], ['👾', 0], ['🛸', 0]],
+                 road: [['🚗', -quarter], ['🚙', -quarter], ['🚌', -quarter], ['🚧', 0]],
+                 land: place.night ? [['👻', 0], ['🧟', 0], ['🦇', 0]] : [['🐍', 0], ['🕷️', 0], ['👾', 0]] }[back];
+    // Other things that were named join in: scary ones to stay away from, the rest to pick up.
+    var scary = named.filter(function (thing) { return thing.cat === 'bad'; }).map(function (thing) { return [thing.e, 0]; });
+    var treats = named.filter(function (thing) { return thing.cat !== 'bad'; }).map(function (thing) { return thing.e; });
+    if (scary.length) bads = scary.concat(scary, bads.slice(0, 1));
+    if (treats.length) goods = treats.concat(treats, goods.slice(0, 1));
+    bads = bads.filter(function (bad) { return bad[0] !== hero; });
+    goods = goods.filter(function (good) { return good !== hero; });
+    if (!star && scary.length) shoot = true;
+    var who = label ? '"' + label + '"' : hero;
+    var move = mode === 'fly' ? (back === 'sea' ? 'Swim ' : 'Fly ') + who + ' up, down and across'
+      : mode === 'road' ? 'Steer ' + who + ' left and right' : 'Move ' + who + ' around';
+    var title = lucky ? 'Surprise game' : phrase.charAt(0).toUpperCase() + phrase.slice(1) + (/\bgames?$/i.test(phrase) ? '' : ' game');
+    return {
+      title: shorten(title, 44), mode: mode, back: back, hero: hero, label: label,
+      turn: mode === 'fly' && star && star.ne ? Math.PI / 4 : mode === 'road' && cat === 'car' ? quarter : 0,
+      flip: mode === 'roam' ? true : mode === 'fly' ? !(star && star.ne) : false,
+      goods: goods, bads: bads, ground: place.ground, decor: place.decor, sky: place.sky,
+      tint: ['#d2603a', '#3a78d2', '#8a4fd0', '#2f9e77'][total % 4],
+      shoot: shoot, wave: (total + Math.floor(Math.random() * 2)) % 2 === 1, pace: 0.9 + ((total + Math.floor(Math.random() * 4)) % 4) * 0.08,
+      how: move + '. Pick up the ' + goods.slice(0, 2).join(' and ') + ' and stay away from the ' +
+           bads.slice(0, 2).map(function (bad) { return bad[0]; }).join(' and ') + '.' + (shoot ? ' You shoot by yourself.' : ''),
+      keys: 'Use the mouse or the arrow keys. You have three lives.'
+    };
+  }
+  function makerCode(spec) { return MAKER_PAGE.replace('/*SPEC*/{}', function () { return JSON.stringify(spec); }); }
+  // The reply with a game made from the words that were asked for.
+  function makerReply(wanted) {
+    var spec = makerSpec(wanted);
+    return { role: 'agent', text: "Here's your " + spec.title.charAt(0).toLowerCase() + spec.title.slice(1) + '!',
+             detail: 'Press Start. ' + spec.how + ' ' + spec.keys + ' I made it from your words, so ask again with other words for a different game.',
+             code: makerCode(spec) };
+  }
+
   function gameReply(game) {
+    // A game it has no ready-made kind for is made from the words asked for.
+    if (game.guess || game.near) return makerReply(game.wanted || game.label);
+    // Something that flies, floats or goes to space is not put on a road.
+    if (game.kind.key === 'racing' && game.wanted && /^(?:fly)$/.test(makerSpec(game.wanted).mode) && !/^(?:🙂|😋|🧑)?$/.test(makerSpec(game.wanted).hero)) {
+      return makerReply(game.wanted);
+    }
     var reply = { role: 'agent', text: "Here's your " + shorten(game.label, 60) + '!',
                   detail: gameHow(game.kind, game.skin, game.shop), game: game.kind.key };
     if (game.skin) reply.skin = game.skin;
