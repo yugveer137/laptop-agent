@@ -3053,7 +3053,8 @@
     'heart|love:❤️:thing;flower:🌸:thing;mushroom:🍄:thing;present|gift:🎁:thing;crown:👑:thing;book:📚:thing;teddy|toy:🧸:thing;rainbow:🌈:thing;egg:🥚:thing')
     .split(';').map(function (entry) {
       var parts = entry.split(':');
-      return { words: new RegExp('\\b(?:' + parts[0] + ')(?:s|es)?\\b', 'i'), e: parts[1], cat: parts[2], ne: parts[3] === 'ne' };
+      return { words: new RegExp('\\b(?:' + parts[0] + ')(?:s|es)?\\b', 'i'), e: parts[1], cat: parts[2], ne: parts[3] === 'ne',
+               name: parts[0].split('|')[0].replace(/\\w\*/g, '') };
     });
   var MAKER_PLACES = [
     { words: /\b(?:desert|sand|sahara|cactus)\b/i, ground: '#d8b56a', decor: ['🌵', '🪨'], sky: ['#3f8fd8', '#f6dfa4'] },
@@ -3078,7 +3079,81 @@
   var MAKER_SHOOT = /\b(?:shoot\w*|blast\w*|lasers?|war|battle|fight\w*|attack\w*|defen\w*|hunt\w*|invaders?)\b/i;
   var MAKER_ROAM = /\b(?:maze|explor\w*|adventure|collect\w*|catch\w*|find\w*|escape|survival|surviv\w*|hide|hiding|tag|quest)\b/i;
   var MAKER_ANY = /\b(?:random|any|anything|whatever|surprise|other|another|different|new|something|cool|fun)\b/i;
-  function makerSpec(wanted) {
+  // What a page about the thing says, turned into how the game is set up:
+  // where it is, what there is to pick up and what to stay away from.
+  var FACT_BACKS = [
+    ['sea', /\b(?:fish|fishes|marine|aquatic|oceans?|seas?|waters?|underwater|swim\w*|reefs?|whales?|dolphins?|cetaceans?|crustaceans?|ships?|boats?|vessels?)\b/gi],
+    ['sky', /\b(?:birds?|fl(?:y|ies|ying|ight|ew)|wings?|aircraft|airborne|aviation|pilots?)\b/gi],
+    ['space', /\b(?:space|spacecraft|planets?|orbit\w*|astronauts?|galax\w+|solar system|rockets?|stars)\b/gi],
+    ['road', /\b(?:vehicles?|automobiles?|cars?|roads?|wheels?|wheeled|motor\w*|driv\w+|trucks?|rail\w*)\b/gi],
+    ['land', /\b(?:mammals?|marsupials?|reptiles?|rodents?|insects?|animals?|plants?|terrestrial|forests?|grass\w*|herbivor\w*|nocturnal)\b/gi]
+  ];
+  var FACT_PLACES = [
+    /\b(?:deserts?|arid|dunes?|sahara)\b/gi, /\b(?:snow\w*|ice|antarctic\w*|arctic|polar|tundra|glaciers?)\b/gi,
+    /\b(?:forests?|jungles?|rainforests?|woodlands?|trees)\b/gi, /\b(?:urban|city|cities|towns?|streets?)\b/gi,
+    /\b(?:islands?|coast\w*|tropical|beach\w*)\b/gi, /\b(?:night|nocturnal)\b/gi,
+    /\b(?:farm\w*|domesticated|livestock|agricultur\w+|pasture)\b/gi, /\b(?:lava|volcan\w+)\b/gi
+  ];
+  var FACT_FOOD = [
+    [/\b(?:grass\w*|herbivor\w*|vegetation|graz\w+)\b/i, '🌿'], [/\b(?:leaves|foliage|eucalyptus)\b/i, '🍃'], [/\b(?:fruits?|berries)\b/i, '🍎'],
+    [/\b(?:insects?|insectivor\w*|bugs|ants|termites)\b/i, '🐛'], [/\b(?:seeds?|nuts|acorns)\b/i, '🌰'], [/\b(?:nectar|flowers?|pollen)\b/i, '🌸'],
+    [/\bbamboo\b/i, '🎋'], [/\b(?:krill|plankton|shrimps?|crustaceans?)\b/i, '🦐'], [/\b(?:fish|fishes|squid)\b/i, '🐟'],
+    [/\b(?:meat|carnivor\w*|carrion)\b/i, '🍖'], [/\bworms?\b/i, '🪱'], [/\bhoney\b/i, '🍯'], [/\b(?:carrots?|vegetables?|roots)\b/i, '🥕']
+  ];
+  var FACT_LOAD = [
+    [/\bpassengers?\b/i, '🧍'], [/\b(?:cargo|freight|goods|packages?|mail|parcels?|deliver\w*)\b/i, '📦'], [/\b(?:fuel|petrol|gasoline|diesel)\b/i, '⛽'],
+    [/\b(?:rescu\w+|emergenc\w+|patients?)\b/i, '🆘'], [/\b(?:fires?|firefight\w+)\b/i, '🔥']
+  ];
+  var FACT_EATS = /\b(?:eats?|eating|feeds?|feeding|diet|herbivor\w*|carnivor\w*|omnivor\w*|insectivor\w*|forag\w*|graz\w*|preys? on)\b/i;
+  var FACT_USED = /\b(?:carr(?:y|ies|ying)|transport\w*|used (?:for|to|in)|deliver\w*|haul\w*)\b/i;
+  var FACT_HUNTED = /\b(?:predators?|preyed (?:up)?on by|hunted by|eaten by|killed by|threat\w*|enem\w+)\b/i;
+  var FACT_HUNTERS = [[/\b(?:dingo(?:e?s)?|dogs?)\b/i, '🐕'], [/\b(?:birds? of prey|raptors?|eagles?|hawks?)\b/i, '🦅'], [/\b(?:orcas?|killer whales?)\b/i, '🐳'],
+                      [/\b(?:cats?|feral cats?)\b/i, '🐈'], [/\b(?:humans?|hunters?|poach\w+)\b/i, '🏹']];
+  function makerFacts(found, hero) {
+    if (!found || !found.text) return null;
+    var text = found.text.replace(/\s+/g, ' ');
+    var lines = text.match(/[^.!?]+[.!?]+/g) || [text];
+    function count(words) { return (text.match(words) || []).length; }
+    function pick(rows, test) {
+      var from = lines.filter(function (line) { return test.test(line); }).join(' ');
+      return rows.filter(function (row) { return row[0].test(from); }).map(function (row) { return row[1]; });
+    }
+    var back = '', most = 0;
+    FACT_BACKS.forEach(function (row) {
+      var hits = row[0] === 'sky' && /\bflightless\b/i.test(text) ? 0 : count(row[1]);
+      if (hits > most) { most = hits; back = row[0]; }
+    });
+    var place = -1, best = 1;
+    FACT_PLACES.forEach(function (words, at) { var hits = count(words); if (hits > best) { best = hits; place = at; } });
+    var goods = pick(FACT_FOOD, FACT_EATS).concat(pick(FACT_LOAD, FACT_USED));
+    var hunted = lines.filter(function (line) { return FACT_HUNTED.test(line); }).join(' ');
+    var bads = FACT_HUNTERS.filter(function (row) { return row[0].test(hunted); }).map(function (row) { return row[1]; });
+    MAKER_THINGS.forEach(function (thing) {
+      if (/animal|bad|sea|air/.test(thing.cat) && !/[✈🚁🚀🛩🛸🎈🪁🪂⛵🚢🚤]/u.test(thing.e) && thing.words.test(hunted)) bads.push(thing.e);
+    });
+    function tidy(list) {
+      return list.filter(function (e, at) { return e !== hero && list.indexOf(e) === at; }).slice(0, 3);
+    }
+    var line = '';
+    for (var i = 0; i < lines.length && line.length < 70; i++) line += lines[i];
+    line = line.replace(/\s*\([^)]*\)/g, '').replace(/\s+([,.])/g, '$1');
+    return { title: found.title, url: found.url, back: back, place: place, goods: tidy(goods), bads: tidy(bads),
+             line: shorten(line.trim(), 230) };
+  }
+  // Reads the start of the best Wikipedia page about something. Settles
+  // with { title, url, text } or null.
+  function gameFacts(subject) {
+    if (!subject) return Promise.resolve(null);
+    return fetchJson('https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(subject) +
+                     '&gsrlimit=1&prop=extracts&explaintext=1&exintro=1&redirects=1&format=json&origin=*').then(function (data) {
+      var pages = (data && data.query && data.query.pages) || {};
+      var page = pages[Object.keys(pages)[0]];
+      if (!page || typeof page.extract !== 'string' || page.extract.length < 40) return null;
+      return { title: String(page.title), text: page.extract.slice(0, 4000),
+               url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(String(page.title).replace(/ /g, '_')) };
+    }, function () { return null; });
+  }
+  function makerSpec(wanted, web) {
     var phrase = String(wanted || '').replace(/\s+/g, ' ').trim();
     var total = 0;
     for (var i = 0; i < phrase.length; i++) total += phrase.charCodeAt(i) * (i + 1);
@@ -3120,7 +3195,22 @@
     else if (MAKER_FLY.test(phrase) && cat !== 'sea' && cat !== 'space') { mode = 'fly'; back = 'sky'; }
     else if (MAKER_DRIVE.test(phrase) && !/air|sea|space/.test(cat)) { mode = 'road'; back = 'road'; }
     else if (MAKER_ROAM.test(phrase) && !/air|sea|space|car/.test(cat)) { mode = 'roam'; back = 'land'; }
-    var place = MAKER_PLACES.filter(function (known) { return known.words.test(phrase); })[0] || MAKER_PLAIN[total % MAKER_PLAIN.length];
+    var subject = lucky ? star.name : star && found.indexOf(star) !== -1 ? phrase.match(star.words)[0]
+      : phrase.split(' ').filter(function (word) { return word.length > 2 && !MAKER_ANY.test(word) && !/^games?$/i.test(word); }).slice(0, 3).join(' ');
+    // What the web said decides the rest, in place of a guess.
+    var facts = makerFacts(web, hero), why = [];
+    if (facts && facts.back && label) {
+      back = facts.back;
+      mode = back === 'road' ? 'road' : back === 'land' ? 'roam' : 'fly';
+      why.push({ sea: 'it lives in or on the water, so you swim', sky: 'it flies, so you fly', space: 'it belongs in space, so you fly through space',
+                 road: 'it goes on roads, so you steer down a road', land: 'it lives on land, so you move around a field' }[back]);
+    }
+    var place = MAKER_PLACES.filter(function (known) { return known.words.test(phrase); })[0];
+    if (!place && facts && facts.place !== -1) {
+      place = MAKER_PLACES[facts.place];
+      if (back === 'land' || back === 'road') why.push('the place is ' + ['a desert', 'snow and ice', 'a forest', 'a town', 'an island', 'the night', 'a farm', 'a volcano'][facts.place]);
+    }
+    place = place || MAKER_PLAIN[total % MAKER_PLAIN.length];
     var shoot = MAKER_SHOOT.test(phrase) || (back === 'space' && total % 2 === 0);
     var quarter = Math.PI / 2;
     var goods = { sky: ['⭐', '🎈', '🪙'], sea: ['🐚', '💎', '⭐'], space: ['⭐', '💎', '🔋'], road: ['⛽', '🪙', '⭐'], land: ['🍎', '🪙', '⭐'] }[back];
@@ -3132,6 +3222,20 @@
     var treats = named.filter(function (thing) { return thing.cat !== 'bad'; }).map(function (thing) { return thing.e; });
     if (scary.length) bads = scary.concat(scary, bads.slice(0, 1));
     if (treats.length) goods = treats.concat(treats, goods.slice(0, 1));
+    var jobs = FACT_LOAD.concat(FACT_FOOD).filter(function (row) { return row[0].test(phrase) && row[1] !== hero; }).map(function (row) { return row[1]; });
+    if (jobs.length && !treats.length) {
+      goods = jobs.concat(goods.slice(0, 2));
+      treats = jobs;
+      why.push('you pick up ' + jobs.join(' ') + ', from your own words');
+    }
+    if (facts && facts.goods.length && !treats.length) {
+      goods = facts.goods.concat(goods.slice(0, 1));
+      why.push('you pick up ' + facts.goods.join(' ') + (/[🧍📦⛽🆘🔥]/u.test(facts.goods.join('')) ? ', which is its job' : ', which is what it eats'));
+    }
+    if (facts && facts.bads.length && !scary.length) {
+      bads = facts.bads.map(function (e) { return [e, 0]; }).concat(bads.slice(0, 1));
+      why.push('you stay away from ' + facts.bads.join(' ') + ', because the page says ' + (facts.bads.length > 1 ? 'they are' : 'that is') + ' a danger to it');
+    }
     bads = bads.filter(function (bad) { return bad[0] !== hero; });
     goods = goods.filter(function (good) { return good !== hero; });
     if (!star && scary.length) shoot = true;
@@ -3143,6 +3247,7 @@
       title: shorten(title, 44), mode: mode, back: back, hero: hero, label: label,
       turn: mode === 'fly' && star && star.ne ? Math.PI / 4 : mode === 'road' && cat === 'car' ? quarter : 0,
       flip: mode === 'roam' ? true : mode === 'fly' ? !(star && star.ne) : false,
+      subject: subject, why: why, fact: facts ? facts.line : '', lucky: lucky,
       goods: goods, bads: bads, ground: place.ground, decor: place.decor, sky: place.sky,
       tint: ['#d2603a', '#3a78d2', '#8a4fd0', '#2f9e77'][total % 4],
       shoot: shoot, wave: (total + Math.floor(Math.random() * 2)) % 2 === 1, pace: 0.9 + ((total + Math.floor(Math.random() * 4)) % 4) * 0.08,
@@ -3153,20 +3258,36 @@
   }
   function makerCode(spec) { return MAKER_PAGE.replace('/*SPEC*/{}', function () { return JSON.stringify(spec); }); }
   // The reply with a game made from the words that were asked for.
-  function makerReply(wanted) {
-    var spec = makerSpec(wanted);
-    return { role: 'agent', text: "Here's your " + spec.title.charAt(0).toLowerCase() + spec.title.slice(1) + '!',
-             detail: 'Press Start. ' + spec.how + ' ' + spec.keys + ' I made it from your words, so ask again with other words for a different game.',
-             code: makerCode(spec) };
+  function makerReply(wanted, found) {
+    var spec = makerSpec(wanted, found);
+    var looked = '';
+    if (found && spec.fact) {
+      looked = 'I looked up "' + shorten(spec.subject, 40) + '" first. ' + spec.fact + ' ' +
+        (spec.why.length ? 'So I set the game up like this: ' + spec.why.join('; ') + '. ' : 'It did not change how I set the game up. ');
+    } else if (found === null && spec.subject) {
+      looked = 'I tried to look up "' + shorten(spec.subject, 40) + '" but found nothing, so I made it from your words. ';
+    }
+    var reply = { role: 'agent', text: "Here's your " + spec.title.charAt(0).toLowerCase() + spec.title.slice(1) + '!',
+                  detail: looked + 'Press Start. ' + spec.how + ' ' + spec.keys, code: null };
+    if (found && spec.fact) reply.items = [{ title: found.title + ' (Wikipedia)', url: found.url, snippet: '' }];
+    delete spec.why; delete spec.fact; delete spec.subject; delete spec.lucky;
+    reply.code = makerCode(spec);
+    return reply;
   }
-
-  function gameReply(game) {
-    // A game it has no ready-made kind for is made from the words asked for.
-    if (game.guess || game.near) return makerReply(game.wanted || game.label);
+  // The words a game is made from, when it is not one of the ready-made games.
+  function makerWanted(game) {
+    if (!game || !game.kind) return '';
+    if (game.guess || game.near) return game.wanted || game.label;
     // Something that flies, floats or goes to space is not put on a road.
     if (game.kind.key === 'racing' && game.wanted && /^(?:fly)$/.test(makerSpec(game.wanted).mode) && !/^(?:🙂|😋|🧑)?$/.test(makerSpec(game.wanted).hero)) {
-      return makerReply(game.wanted);
+      return game.wanted;
     }
+    return '';
+  }
+
+  function gameReply(game, found, picked) {
+    // A game it has no ready-made kind for is made from the words asked for.
+    if (makerWanted(game)) return makerReply(picked || makerWanted(game), found);
     var reply = { role: 'agent', text: "Here's your " + (game.kind.key === 'flight3d' ? '3D airplane flying game' : shorten(game.label, 60)) + '!',
                   detail: gameHow(game.kind, game.skin, game.shop), game: game.kind.key };
     if (game.skin) reply.skin = game.skin;
@@ -4623,13 +4744,14 @@
           var name = shorten(game.wanted, 40) + ' game';
           var letters = 0;
           pending.firstChild.textContent = 'Writing your ' + name + ' on this laptop. This takes a few minutes…';
+          return gameFacts(makerSpec(game.wanted).subject).then(function (facts) {
           return localWrite(game.wanted, coder, function (piece) {
             letters += piece.length;
             if (pending.parentNode === messagesBox) {
               pending.firstChild.textContent = 'Writing your ' + name + ' on this laptop… ' + letters +
                 ' letters so far. This takes a few minutes.';
             }
-          }).then(function (made) {
+          }, facts ? 'Make this game: ' + game.wanted + '\nBase it on these facts from the web: ' + facts.text.slice(0, 500) : undefined); }).then(function (made) {
             if (!made.code) return builtIn();
             return { role: 'agent', text: "Here's your " + name + ', written by the AI on this laptop.',
                      detail: 'Click the game first so the keys work. A small AI wrote it, so it may be broken. If it is, ask again and it will write a new one.',
@@ -4663,6 +4785,18 @@
       }
       if (game) {
         if (!game.kind) return gameMenuReply(game);
+        // A game made from the words is looked up on the web first, and set
+        // up from what the page says.
+        var first = makerWanted(game) ? makerSpec(makerWanted(game)) : null, about = first ? first.subject : '';
+        // A surprise game picks who you are once, then looks that up.
+        var picked = first && first.lucky ? about : '';
+        if (about) {
+          pending.firstChild.textContent = 'Looking up "' + shorten(about, 50) + '" on the web…';
+          return Promise.all([gameFacts(about), wait(900)]).then(function (done) {
+            pending.firstChild.textContent = done[0] ? 'Reading about it and setting up the game…' : 'Building it…';
+            return wait(1200).then(function () { return gameReply(game, done[0], picked); });
+          });
+        }
         // Building takes a few steps, so it's clear something is being made.
         pending.firstChild.textContent = 'Planning your ' + shorten(game.guess ? game.wanted + ' game' : game.label, 60) + '…';
         return wait(1200).then(function () {
