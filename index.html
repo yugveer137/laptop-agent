@@ -3692,8 +3692,53 @@
   // laptop (run by the Ollama program), so it answers with no key and no
   // internet. The app passes the questions on; in a normal browser there is
   // no such helper and none of this is used.
+  // When the page is opened from this laptop itself (an address that starts
+  // with localhost), it can also talk to Ollama directly, in any browser.
+  var OLLAMA = 'http://127.0.0.1:11434';
+  var homeBridge = !/^(?:localhost|127\.0\.0\.1)$/.test(location.hostname) ? null : {
+    postMessage: function (body) {
+      if (body.type === 'status') {
+        return fetch(OLLAMA + '/api/tags').then(function (response) { return response.json(); }).then(function (data) {
+          return { running: true, models: ((data && data.models) || []).map(function (model) { return model.name; }) };
+        }, function () { return { running: false, models: [] }; });
+      }
+      if (body.type !== 'chat') return Promise.reject(new Error('Not known'));
+      var messages = (body.messages || []).slice(-24).map(function (one) {
+        var kept = { role: one.role, content: String(one.content || '') };
+        if (Array.isArray(one.images) && one.images.length) kept.images = one.images.slice(0, 4);
+        return kept;
+      });
+      var text = '', fault = '';
+      function take(line) {
+        var part;
+        try { part = JSON.parse(line); } catch (e) { return; }
+        if (part.error) fault = String(part.error);
+        var piece = part.message && part.message.content;
+        if (typeof piece !== 'string' || !piece) return;
+        text += piece;
+        if (typeof body.stream === 'number' && window.laptopBrainPiece) window.laptopBrainPiece(body.stream, piece);
+      }
+      // No content type is named, so the browser sends it without asking first.
+      return fetch(OLLAMA + '/api/chat', { method: 'POST', body: JSON.stringify({
+        model: body.model, messages: messages, stream: true,
+        options: body.ctx ? { num_predict: 2500, num_ctx: body.ctx } : { num_predict: body.long ? 3500 : 600 }
+      }) }).then(function (response) {
+        var reader = response.body.getReader(), decoder = new TextDecoder(), kept = '';
+        function more() {
+          return reader.read().then(function (got) {
+            kept += decoder.decode(got.value || new Uint8Array(0), { stream: !got.done });
+            var lines = kept.split('\n');
+            kept = got.done ? '' : lines.pop();
+            lines.forEach(take);
+            return got.done ? { text: text, error: fault } : more();
+          });
+        }
+        return more();
+      }).catch(function () { return { text: text, error: fault || 'offline' }; });
+    }
+  };
   function localBridge() {
-    try { return window.webkit.messageHandlers.laptopBrain || null; } catch (e) { return null; }
+    try { return window.webkit.messageHandlers.laptopBrain || homeBridge; } catch (e) { return homeBridge; }
   }
   // Settles with the names of the AIs that are ready on this laptop.
   function localModels() {
@@ -3706,6 +3751,8 @@
     }, function () { return []; });
   }
   function isCoder(name) { return /coder|code/i.test(name); }
+  // How big an AI is, from its name: 14 for "qwen2.5-coder:14b". Bigger ones write better code.
+  function modelSize(name) { var size = String(name).match(/(\d+(?:\.\d+)?)b\b/i); return size ? Number(size[1]) : 0; }
   // The AI for talking: one that isn't made just for writing code, if there is one.
   function localCheck() {
     return localModels().then(function (models) {
@@ -3714,7 +3761,9 @@
   }
   // The AI for writing games: one made for writing code. '' if there is none.
   function localCoder() {
-    return localModels().then(function (models) { return models.filter(isCoder)[0] || ''; });
+    return localModels().then(function (models) {
+      return models.filter(isCoder).sort(function (one, two) { return modelSize(two) - modelSize(one); })[0] || '';
+    });
   }
   var LOCAL_GAME_BRIEF = [
     'You write tiny games that run in a web browser.',
@@ -4059,6 +4108,73 @@
   }
   // The laptop's code-writing AI writes an add-on. Settles with { code },
   // { cannot: true } or { fault }.
+  // A big game is changed in place: the AI reads the whole game and sends
+  // back only the lines to swap. This needs a bigger AI and more room to
+  // read, so it is used when the page talks to Ollama directly.
+  var LOCAL_PATCH_BRIEF = [
+    'You change a browser game. You are given the whole game, which is one HTML file, and one change to make.',
+    'Reply with edits only, in exactly this form, with no explanation and no Markdown:',
+    '<<<<<<< FIND',
+    'a few lines copied exactly from the game',
+    '=======',
+    'the lines to put in their place',
+    '>>>>>>> END',
+    'Rules:',
+    '- The FIND lines must be copied character for character from the game, and be enough lines to appear only once.',
+    '- The change may ask for several things. Make at least one edit for every one of them, and do not stop after the first.',
+    '- Do what is asked in full: "twice as fast" means the top speed doubles, and a new colour replaces the old colour everywhere it is drawn.',
+    '- Send as many edits as the change needs, each one small. Never send the whole game.',
+    '- To add new code, FIND a line next to where it goes and repeat that line in the replacement together with the new code.',
+    '- New things must really work in the game: draw them inside the existing drawing code and update them inside the existing game loop, using the variables that are already there.',
+    '- The drawing code runs again for every frame, so a variable declared inside it starts again each frame and nothing would ever move. For a thing that moves, work out where it is from the clock, like: var hx = (performance.now() / 1000 * 120) % (W + 200) - 100;',
+    '- Only remove lines when the change asks for it. Keep everything else in the FIND lines in the replacement.',
+    '- Draw new things big enough to see, at least 40 pixels, and after the background is drawn so they are not painted over.',
+    '- Every variable you use must be defined. The game must still run with no errors.',
+    '- Use no images, sounds, libraries or network requests. Keep it family-friendly.'
+  ].join('\n');
+  // Puts the AI's edits into the game. Returns { code, count, fault } or null.
+  function applyPatch(old, text) {
+    var code = old, count = 0, blocks = /<{5,} ?FIND\r?\n([\s\S]*?)\r?\n={5,}\r?\n([\s\S]*?)\r?\n?>{5,} ?END/g, block;
+    while ((block = blocks.exec(String(text || '')))) {
+      var find = block[1], put = block[2];
+      if (!find.trim()) continue;
+      var at = code.indexOf(find);
+      if (at !== -1) { code = code.slice(0, at) + put + code.slice(at + find.length); count++; continue; }
+      // The same lines with different spaces at the ends still count.
+      var lines = code.split('\n'), want = find.split('\n').map(function (line) { return line.trim(); });
+      for (var i = 0; i + want.length <= lines.length; i++) {
+        var same = true;
+        for (var k = 0; k < want.length && same; k++) same = lines[i + k].trim() === want[k];
+        if (same) { lines.splice(i, want.length, put); code = lines.join('\n'); count++; break; }
+      }
+    }
+    if (!count || code === old || code.length > MAX_CODE) return null;
+    var fault = '';
+    (code.match(/<script>[\s\S]*?<\/script>/g) || []).forEach(function (script) {
+      try { new Function(script.slice(8, -9)); } catch (e) { if (e instanceof SyntaxError) fault = e.message; }
+    });
+    return { code: code, count: count, fault: fault };
+  }
+  function localPatch(old, change, model, onPiece) {
+    var bridge = localBridge();
+    if (!bridge) return Promise.resolve(null);
+    function ask(extra) {
+      var id = nextWriting++;
+      writing[id] = onPiece;
+      return Promise.resolve(bridge.postMessage({
+        type: 'chat', model: model, long: true, ctx: 12288, stream: id,
+        messages: [{ role: 'system', content: LOCAL_PATCH_BRIEF },
+                   { role: 'user', content: 'The game:\n' + old + '\n\nThe change to make: ' + change + extra }]
+      })).then(function (said) { delete writing[id]; return applyPatch(old, said && said.text); },
+               function () { delete writing[id]; return null; });
+    }
+    return ask('').then(function (made) {
+      if (!made || !made.fault) return made;
+      return ask('\n\nYour last edits broke the game with this error: ' + made.fault + '. Send new, careful edits.').then(function (again) {
+        return again && !again.fault ? again : null;
+      });
+    });
+  }
   function localAddOn(change, model, onPiece) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve({ fault: 'offline' });
@@ -4675,6 +4791,15 @@
           }
           // A big game gets the new thing drawn on top of it.
           if (old) {
+            var patch = (localBridge() === homeBridge && modelSize(coder) >= 12) ? localPatch(old, query, coder, count) : Promise.resolve(null);
+            return patch.then(function (changed) {
+              if (changed) {
+                return { role: 'agent', text: 'Done! The AI on this laptop changed your game.',
+                         detail: 'It changed the game\'s own code in ' + changed.count + (changed.count === 1 ? ' place' : ' places') +
+                           ', so this is a real part of the game now. Click the game first so the keys work. If something broke, tell me what to fix.',
+                         code: changed.code, by: 'laptop' };
+              }
+              letters = 0;
             return localAddOn(query, coder, count).then(function (made) {
               if (made.cannot) {
                 return { role: 'agent', text: 'On a game this big, the AI on this laptop can only draw new things onto it. It cannot change the speed, the controls or the rules.',
@@ -4686,6 +4811,7 @@
               return { role: 'agent', text: 'Done! The AI on this laptop added that to your game.',
                        detail: 'It is drawn on top of the game, so it is for looks and does not change the rules. A small AI drew it. If it looks wrong, ask again or tell me what to fix.',
                        code: added, by: 'laptop' };
+            });
             });
           }
           // A built-in game that isn't kept as code is written again, with the change in it.
