@@ -649,6 +649,7 @@
     <ul class="chat-list" id="chat-list"></ul>
     <button class="link" id="open-teach" type="button">Teach Laptop Agent</button>
     <button class="link" id="open-brain" type="button">Add a free AI brain</button>
+    <button class="link" id="use-laptop" type="button" hidden>Use the AI on this laptop</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
     <button class="link" id="logout" type="button">Log out</button>
@@ -738,6 +739,22 @@
 
 <script>
 (function () {
+  // On a Mac that has the AI on it, the web link can hand over to the copy
+  // of this page kept on the laptop, which is the one that can reach that
+  // AI. It only does so after "Use the AI on this laptop" was pressed here.
+  var LAPTOP_HOME = 'http://localhost:8790/', LAPTOP_FLAG = 'laptopAgent.useLaptop';
+  try {
+    var inApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.laptopBrain);
+    if (location.origin === 'https://yugveer137.github.io' && !inApp) {
+      if (location.hash === '#weblink') {
+        localStorage.removeItem(LAPTOP_FLAG);
+        history.replaceState(null, '', location.pathname);
+      } else if (!location.hash && localStorage.getItem(LAPTOP_FLAG) === 'yes') {
+        location.replace(LAPTOP_HOME);
+        return;
+      }
+    }
+  } catch (e) {}
   var STORAGE_KEY = 'laptopAgent.email';
   var GMAIL = /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i;
 
@@ -5334,6 +5351,17 @@
   var moveButton = document.getElementById('move-account');
   var moveNote = document.getElementById('move-note');
   moveButton.hidden = onWeb;
+  // The web link offers the laptop's own copy, and that copy offers the way back.
+  var laptopButton = document.getElementById('use-laptop');
+  var nativeBrain = false;
+  try { nativeBrain = !!window.webkit.messageHandlers.laptopBrain; } catch (e) {}
+  laptopButton.hidden = nativeBrain || !(onWeb || homeBridge);
+  if (homeBridge) laptopButton.textContent = 'Go back to the web link';
+  laptopButton.addEventListener('click', function () {
+    if (homeBridge) { location.href = WEB_HOME + '#weblink'; return; }
+    try { localStorage.setItem(LAPTOP_FLAG, 'yes'); } catch (e) {}
+    location.href = LAPTOP_HOME;
+  });
 
   // Turns the account into text that is safe in an address, squeezed
   // smaller first where the browser can do that.
