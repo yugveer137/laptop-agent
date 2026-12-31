@@ -750,11 +750,29 @@
         localStorage.removeItem(LAPTOP_FLAG);
         history.replaceState(null, '', location.pathname);
       } else if (!location.hash && localStorage.getItem(LAPTOP_FLAG) === 'yes') {
-        location.replace(LAPTOP_HOME);
-        return;
+        // First it checks that this really is the laptop with the helper
+        // on it. On any other laptop it stays on the web link for good.
+        var root = document.documentElement;
+        root.style.visibility = 'hidden';
+        laptopHere().then(function (here) {
+          if (here) { location.replace(LAPTOP_HOME); return; }
+          try { localStorage.removeItem(LAPTOP_FLAG); } catch (e) {}
+          root.style.visibility = '';
+        });
       }
     }
   } catch (e) {}
+  // Settles with true only when the helper answers on this very laptop.
+  function laptopHere() {
+    return new Promise(function (done) {
+      var timer = setTimeout(function () { done(false); }, 2500);
+      try {
+        fetch(LAPTOP_HOME + 'claude', { mode: 'no-cors', cache: 'no-store' }).then(
+          function () { clearTimeout(timer); done(true); },
+          function () { clearTimeout(timer); done(false); });
+      } catch (e) { clearTimeout(timer); done(false); }
+    });
+  }
   var STORAGE_KEY = 'laptopAgent.email';
   var GMAIL = /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i;
 
@@ -1086,10 +1104,10 @@
     if (typeof message.askGemini === 'string' && message.askGemini) {
       bubble.appendChild(askGeminiRow(message.askGemini));
     }
-    if (message.by === 'laptop' || message.by === 'gemini') {
+    if (message.by === 'laptop' || message.by === 'gemini' || message.by === 'claude') {
       var by = document.createElement('p');
       by.className = 'by';
-      by.textContent = message.by === 'laptop' ? 'Answered by the AI on this laptop' : 'Answered by Gemini';
+      by.textContent = message.by === 'laptop' ? 'Answered by the AI on this laptop' : message.by === 'claude' ? 'Built by Claude on this laptop' : 'Answered by Gemini';
       bubble.appendChild(by);
     }
     messagesBox.appendChild(bubble);
@@ -3757,6 +3775,60 @@
   function localBridge() {
     try { return window.webkit.messageHandlers.laptopBrain || homeBridge; } catch (e) { return homeBridge; }
   }
+  // ---- Claude on this laptop ----
+  // The laptop's own copy of the page comes from a small helper program.
+  // What Laptop Agent cannot build by itself is sent to that helper, which
+  // passes it to the Claude program on this laptop (the one Hig Code
+  // Terminal runs). Claude thinks it through and writes the game.
+  var claudeOn = false;
+  if (homeBridge) {
+    fetch('/claude').then(function (response) { return response.json(); })
+      .then(function (state) { claudeOn = !!(state && state.ready); }, function () {});
+  }
+  function claudeAsk(kind, text) {
+    return fetch('/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ kind: kind, text: text }) })
+      .then(function (response) { return response.json(); })
+      .then(function (said) { return said && typeof said.text === 'string' ? said : { text: '', fault: 'failed' }; },
+            function () { return { text: '', fault: 'offline' }; });
+  }
+  // last: the game in this chat to change, or null. fresh: the new game asked for.
+  function claudeGame(last, fresh, query, pending) {
+    var began = Date.now();
+    var doing = last ? 'changing your game' : 'building your ' + shorten(fresh, 40) + ' game';
+    function tick() {
+      if (!pending.parentNode) return;
+      pending.firstChild.textContent = "I can't do this one by myself, so I sent it to Claude. Claude is " + doing + '… ' +
+        Math.round((Date.now() - began) / 1000) + ' seconds so far. It usually takes a minute or two.';
+    }
+    tick();
+    var timer = setInterval(tick, 1000);
+    var old = last ? (lastGame([last]) || '') : '';
+    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh)
+      : old ? claudeAsk('edit', 'The game:\n' + old + '\n\nThe change to make: ' + query)
+      : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query);
+    return ask.then(function (said) {
+      clearInterval(timer);
+      var code = '';
+      if (said.text && old) {
+        var patched = applyPatch(old, said.text);
+        code = patched && !patched.fault ? patched.code : gameCode(said.text);
+      } else if (said.text) {
+        code = gameCode(said.text);
+      }
+      if (code && code.length <= MAX_CODE && code !== old) {
+        return { role: 'agent', by: 'claude', code: code,
+                 text: last ? 'Done! Claude changed your game.' : "Here's your " + shorten(fresh, 40) + ' game, built by Claude.',
+                 detail: 'Click the game first so the keys work. ' +
+                   (last ? 'If something is off, tell me what to fix.' : 'Ask me to add or change anything in it.') };
+      }
+      return { role: 'agent', notice: true,
+               text: said.fault === 'login' ? 'Claude on this laptop is not logged in.'
+                 : said.fault === 'slow' ? 'Claude took too long that time.' : "Claude couldn't do that one this time.",
+               detail: said.fault === 'login' ? 'Open Hig Code Terminal, type "claude auth login" and follow the steps. Then ask me again.'
+                 : 'Ask again and I will send it to Claude once more.' };
+    });
+  }
   // Settles with the names of the AIs that are ready on this laptop.
   function localModels() {
     var bridge = localBridge();
@@ -4726,6 +4798,11 @@
         pending.firstChild.textContent = 'Changing your game…';
         return wait(1200).then(function () { return tweak; });
       }
+      // What it cannot build by itself goes to Claude on this laptop: a
+      // change to the game in this chat, or a game it has no ready-made kind for.
+      var seen = changing ? lastGameMessage(chat.messages.slice(-7)) : null;
+      var fresh = (!seen && game && game.kind) ? makerWanted(game) : '';
+      if (claudeOn && !picture && (seen || fresh)) return claudeGame(seen, fresh, query, pending);
       // With a key, the AI brain does everything. It reads each message
       // first and only writes a game when it is really being asked for one
       // now; talk about a game gets an answer or a question instead.
@@ -4924,7 +5001,7 @@
         return { role: 'agent', text: "I don't know how to build that one by myself yet.",
                  detail: (racing ? 'Here is what I can add to the racing game right now: ' + listed(TWEAKS.map(function (tweak) { return tweak.name; })) +
                    '. Say "add a few more things" and I will pick some for you. ' : '') +
-                   'For anything else you type, I need an AI: turn on the AI brain on the chats page, or use me inside Hig Code Terminal with the laptop brain.' };
+                   'For anything else you type, I need a thinking helper. On your Mac, go to the chats page and press "Use the AI on this laptop": then Claude builds what I can\'t. Or turn on the AI brain there.' };
       }
       if (game) {
         if (!game.kind) return gameMenuReply(game);
@@ -5359,8 +5436,20 @@
   if (homeBridge) laptopButton.textContent = 'Go back to the web link';
   laptopButton.addEventListener('click', function () {
     if (homeBridge) { location.href = WEB_HOME + '#weblink'; return; }
-    try { localStorage.setItem(LAPTOP_FLAG, 'yes'); } catch (e) {}
-    location.href = LAPTOP_HOME;
+    laptopButton.disabled = true;
+    moveNote.hidden = false;
+    moveNote.textContent = 'Checking for the AI on this laptop…';
+    laptopHere().then(function (here) {
+      laptopButton.disabled = false;
+      if (!here) {
+        try { localStorage.removeItem(LAPTOP_FLAG); } catch (e) {}
+        moveNote.textContent = "This laptop doesn't have the AI helper on it, so Laptop Agent stays on the web link here. " +
+          'It only works on the Mac where the helper is set up. If this is that Mac and the browser asked to reach this laptop, press Allow and try again.';
+        return;
+      }
+      try { localStorage.setItem(LAPTOP_FLAG, 'yes'); } catch (e) {}
+      location.href = LAPTOP_HOME;
+    });
   });
 
   // Turns the account into text that is safe in an address, squeezed
@@ -5424,7 +5513,7 @@
                    text: text(message.text, message.rich === true ? MAX_ANSWER : 2000) };
       if (message.rich === true) copy.rich = true;
       if (safePicture(message.picture)) copy.picture = message.picture;
-      if (message.by === 'laptop' || message.by === 'gemini') copy.by = message.by;
+      if (message.by === 'laptop' || message.by === 'gemini' || message.by === 'claude') copy.by = message.by;
       if (typeof message.askGemini === 'string' && message.askGemini) copy.askGemini = text(message.askGemini, 2000);
       if (message.detail) copy.detail = text(message.detail, 2000);
       if (message.asks === 'game' || message.asks === 'place' || message.asks === 'search') copy.asks = message.asks;
