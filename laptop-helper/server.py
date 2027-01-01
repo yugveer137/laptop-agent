@@ -6,18 +6,23 @@ It does two jobs, and only for this laptop itself (127.0.0.1):
 1. It serves the Laptop Agent page at http://localhost:8790, the address
    where the page is allowed to reach the AIs on this laptop.
 2. When Laptop Agent is asked for something it cannot build by itself, the
-   page sends the request to /claude here, and this helper passes it to the
-   Claude program on this laptop. Claude writes the game and the page shows
-   it. Claude is started with no tools, so it can only write text: it cannot
-   read or change files, or run commands.
+   page sends the request to /claude here. A game, or a change to one, is
+   made into a job for Hig Code Terminal, which opens a window and writes
+   the code there (see job.py). Where that app is not installed, or does not
+   take the job, the same work is done here without a window.
 """
 import json
 import os
 import ssl
 import subprocess
-import tempfile
+import shutil
 import threading
+import time
+import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import job
+from job import BRIEFS, CLAUDE
 
 PORT = 8790
 HOME = 'http://localhost:%d' % PORT
@@ -29,71 +34,68 @@ WEB = 'https://yugveer137.github.io'
 KEPT = os.path.expanduser('~/Library/Application Support/LaptopAgent')
 CERT, KEY = os.path.join(KEPT, 'localhost-cert.pem'), os.path.join(KEPT, 'localhost-key.pem')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CLAUDE = os.path.expanduser('~/.local/bin/claude')
+JOBS = os.path.join(KEPT, 'jobs')
 MOST = 400000          # the longest request it will pass on, in letters
-WAIT = 600             # the longest it waits for Claude, in seconds
+PICK_UP = 20           # how long Hig Code has to take a job, in seconds
 one_at_a_time = threading.Lock()
 
-MAKE = '\n'.join([
-    'You write small games that run in a web browser, for a chat app called Laptop Agent.',
-    'Reply with one complete HTML document and nothing else: no explanation and no Markdown fences.',
-    'Rules:',
-    '- Everything is in the one file, with inline CSS and JavaScript. Use no images, sounds, fonts, libraries or data from other files or addresses. Draw with canvas, shapes or emoji.',
-    '- The game is shown in a frame about 640 pixels wide and 420 tall, which may be smaller. Fill the window, follow resizes, and never show scrollbars. Use a dark background.',
-    '- It must work with the keyboard and also with the mouse or touch. Start on a click, because the frame needs a click before keys work. Show the controls on the start screen.',
-    '- Include a start screen, a score or goal, a clear win or lose state, and a way to play again.',
-    '- Do not use localStorage, cookies, alert, prompt, confirm, pop-ups, links or network requests.',
-    '- Think about what the game asked for is really like and build that: its own rules, its own way to move, its own goal. Do not fall back on a plain catch-or-dodge game unless that is what was asked for.',
-    '- Make it good and complete, and make sure it runs without errors. Keep it under about 700 lines.',
-    '- Make an original game. If the request names an existing game, film, show or character, do not use its name, characters, art or levels: make your own game of that kind.',
-    '- Keep it family-friendly: no gore and nothing sexual.',
-])
-EDIT = '\n'.join([
-    'You change a browser game for a chat app called Laptop Agent. You are given the whole game, which is one HTML file, and the change that was asked for.',
-    'Reply with edits only, in exactly this form, with no explanation and no Markdown fences:',
-    '<<<<<<< FIND',
-    'lines copied exactly from the game',
-    '=======',
-    'the lines to put in their place',
-    '>>>>>>> END',
-    'Rules:',
-    '- The FIND lines must be copied character for character from the game, and be enough lines to appear only once. The first match is replaced.',
-    '- Send as many edits as the change needs. Do everything that was asked, in full, as a real working part of the game: new things are drawn, move, and take part in the rules where that makes sense.',
-    '- Think about how the game is built before you change it, and keep everything else working.',
-    '- Keep to one file with no images, sounds, libraries, network requests, localStorage, alert or prompt. Keep it family-friendly.',
-    '- If the change is so large that edits would replace most of the file, reply instead with the complete changed HTML document and nothing else.',
-])
-CHAT = '\n'.join([
-    'You are the helper in a chat app called Laptop Agent, on someone\'s laptop. In this chat your name is Laptop Agent.',
-    'You are given the recent chat and sometimes notes from a web search. Answer the last thing the user said.',
-    'Be warm, clear and honest, in plain words. Keep it short: a few sentences, or a short list, unless more is asked for.',
-    'Work out what the person means even when the message is short, misspelled or worded oddly, and answer that.',
-    'You cannot browse, open files or run anything here. If the notes do not cover something recent, say you are not sure.',
-    'The app can also build small browser games when asked, add to them and change them, check the weather and news, and search shops.',
-    'Keep it family-friendly. Use no Markdown headings or tables.',
-])
-BRIEFS = {'make': MAKE, 'edit': EDIT, 'chat': CHAT}
+def hig_code():
+    """Where Hig Code Terminal is, or ''. """
+    for place in ('~/Applications', '/Applications'):
+        app = os.path.join(os.path.expanduser(place), 'Hig Code Terminal.app')
+        # Only a version that knows how to take a job.
+        if os.path.exists(os.path.join(app, 'Contents/Resources/job.py')):
+            return app
+    return ''
 
 
-def ask_claude(kind, text):
-    """Runs Claude once, with no tools. Returns (text, fault)."""
-    if not os.path.exists(CLAUDE):
-        return '', 'missing'
+def send_to_hig(kind, text, title):
+    """Gives the job to Hig Code and waits. Returns (text, fault), or None
+    if Hig Code did not take it."""
+    app = hig_code()
+    if not app:
+        return None
+    folder = os.path.join(JOBS, uuid.uuid4().hex)
+    os.makedirs(folder, mode=0o700)
+    try:
+        ticket = os.path.join(folder, 'build.higjob')
+        with open(os.path.join(folder, 'request.json'), 'w', encoding='utf-8') as file:
+            json.dump({'kind': kind, 'text': text, 'title': title}, file)
+        open(ticket, 'w').close()
+        # -g: the window opens without taking the keyboard from the browser.
+        if subprocess.run(['/usr/bin/open', '-g', '-a', app, ticket], capture_output=True).returncode != 0:
+            return None
+        began = time.time()
+        answer, pid = os.path.join(folder, 'answer.json'), os.path.join(folder, 'pid')
+        while time.time() - began < job.WAIT + 60:
+            if os.path.exists(answer):
+                with open(answer, encoding='utf-8') as file:
+                    said = json.load(file)
+                return said['text'], said['fault']
+            if not os.path.exists(os.path.join(folder, 'taken')):
+                # Nobody took it in time: it is taken back and done here.
+                if time.time() - began > PICK_UP and job.claim(folder):
+                    return None
+            elif os.path.exists(pid):
+                try:
+                    with open(pid) as file:
+                        os.kill(int(file.read()), 0)
+                except ValueError:
+                    pass
+                except OSError:
+                    # The window was closed. One last look for an answer.
+                    if not os.path.exists(answer):
+                        return '', 'stopped'
+            time.sleep(0.4)
+        return '', 'slow'
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def do_work(kind, text, title):
     with one_at_a_time:
-        with tempfile.TemporaryDirectory() as empty:
-            try:
-                done = subprocess.run(
-                    [CLAUDE, '-p', '--tools', '', '--no-session-persistence', '--system-prompt', BRIEFS[kind]],
-                    input=text, capture_output=True, text=True, timeout=WAIT, cwd=empty)
-            except subprocess.TimeoutExpired:
-                return '', 'slow'
-            except OSError:
-                return '', 'missing'
-    said = (done.stdout or '').strip()
-    if done.returncode != 0 or not said:
-        note = ((done.stderr or '') + ' ' + said).lower()
-        return '', 'login' if ('login' in note or 'auth' in note) else 'failed'
-    return said, ''
+        done = send_to_hig(kind, text, title) if kind != 'chat' else None
+        return done if done is not None else job.ask(kind, text)
 
 
 class Helper(SimpleHTTPRequestHandler):
@@ -142,7 +144,7 @@ class Helper(SimpleHTTPRequestHandler):
         if path == '/claude':
             if not self.from_here():
                 return self.send_json(403, {'ready': False})
-            return self.send_json(200, {'ready': os.path.exists(CLAUDE)})
+            return self.send_json(200, {'ready': os.path.exists(CLAUDE), 'hig': bool(hig_code())})
         # The safe door is only for /claude. Hidden files and folders (like
         # .git) are not handed out by either door.
         if '/.' in path or self.server.server_port == SAFE_PORT:
@@ -165,7 +167,8 @@ class Helper(SimpleHTTPRequestHandler):
                 raise ValueError
         except (ValueError, UnicodeDecodeError):
             return self.send_json(400, {'text': '', 'fault': 'bad'})
-        said, fault = ask_claude(kind, text)
+        title = body.get('title') if isinstance(body.get('title'), str) else ''
+        said, fault = do_work(kind, text, title[:200])
         self.send_json(200, {'text': said, 'fault': fault})
 
 

@@ -10,6 +10,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/HigCode" -framework Cocoa -framework WebKit -framework AVFoundation
 cp term.html "$APP/Contents/Resources/term.html"
+# The program that does a job sent by Laptop Agent.
+cp ../laptop-helper/job.py "$APP/Contents/Resources/job.py"
 
 # The app icon, in the sizes macOS wants, made from the one big picture.
 ICONS="build/AppIcon.iconset"

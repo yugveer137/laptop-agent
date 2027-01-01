@@ -3304,6 +3304,42 @@
     reply.code = makerCode(spec);
     return reply;
   }
+  // ---- What goes to Hig Code ----
+  // More than a name was given: "a cat game where you steal fish", or a long
+  // description. A ready-made game would leave that part out.
+  function customAsked(query) {
+    return /\b(?:where|with|that|which|about|based on|so that|but|when|and)\b/i.test(query) || query.trim().split(/\s+/).length > 9;
+  }
+  // Games people name without saying "game".
+  var NAMED_GAMES = /\b(?:chess|checkers|draughts|sudoku|hangman|solitaire|mahjong|dominoes|backgammon|blackjack|uno|go fish|battleships?|connect four|minesweeper|crosswords?|word search|pinball|breakout|asteroids|bowling|golf|tennis|baseball|hockey|basketball|soccer|football|cricket|darts|pool|billiards|air hockey|foosball|hide and seek|jigsaws?|mazes?|puzzles?|platformers?|simulators?|shooters?|rpg|tower defen[cs]e|escape rooms?|obstacle course|parkour|dungeon|whack a mole|memory match|board games?|card games?|word games?)\b/i;
+  // A game asked for in words the ready-made games don't know, or ''.
+  function looseGame(query) {
+    var said = query.trim().replace(/[.!?\s]+$/, '');
+    if (GAME_NOT.test(said)) return '';
+    if (/^(?:please\s+|can you\s+|could you\s+|i want (?:you )?to\s+|let'?s\s+|now\s+|ok(?:ay)?\s+)*(?:make|build|create|code|program|design|write|play)\b/i.test(said) &&
+        !/^(?:\w+\s+){1,4}?(?:it|the|this|that|my)\b/i.test(said) && (NAMED_GAMES.test(said) || GAME_WORD.test(said))) return said;
+    // Just the name: "zombie chess", "scary haunted house escape game".
+    if (said.split(/\s+/).length <= 9 && !BARE_NOT.test(said) && !editAsked(said) &&
+        (/\bgames?(?:\s+(?:in\s+)?3[\s-]?d)?$/i.test(said) && !/^(?:i|we|he|she|they|you|my|the)\b/i.test(said))) return said;
+    return '';
+  }
+  // What to ask Hig Code for: anything that isn't exactly one of the
+  // ready-made games, in the person's own words.
+  function higWanted(game, query) {
+    if (!game) return looseGame(query);
+    if (game.real) return query;
+    if (!game.kind) return '';
+    // "A cooking game" only gives a picture to a catching game, so it goes
+    // too. Named kinds, like snake or 3D car racing, are ready-made.
+    var themed = game.kind.arcade && (game.kind.weak || !game.kind.words.test(query));
+    return makerWanted(game) || (themed || customAsked(query) ? query : '');
+  }
+  // The name to show for it: "chess game", "cat game where you steal fish".
+  function higName(fresh) {
+    var name = fresh.replace(/^(?:please\s+|can you\s+|could you\s+|i want (?:you )?to\s+|let'?s\s+|now\s+|ok(?:ay)?\s+)*(?:make|build|create|code|program|design|write|play)\s+(?:me\s+|us\s+)?/i, '')
+      .replace(/^(?:a|an|the|some)\s+/i, '').replace(/[.!?\s]+$/, '');
+    return shorten(GAME_WORD.test(name) ? name : name + ' game', 50);
+  }
   // The words a game is made from, when it is not one of the ready-made games.
   function makerWanted(game) {
     if (!game || !game.kind) return '';
@@ -3775,13 +3811,14 @@
   // What Laptop Agent cannot build by itself is sent to that helper, which
   // passes it to the Claude program on this laptop (the one Hig Code
   // Terminal runs). Claude thinks it through and writes the game.
-  var claudeOn = false;
+  var claudeOn = false, higOn = false;
   // The laptop's own copy asks its helper directly. The web link asks
   // through the helper's safe door, which only a laptop with the helper has.
   var claudeBase = homeBridge ? '' : 'https://localhost:8792';
   if (homeBridge || location.origin === 'https://yugveer137.github.io') {
     fetch(claudeBase + '/claude').then(function (response) { return response.json(); }).then(function (state) {
       claudeOn = !!(state && state.ready);
+      higOn = !!(state && state.hig);
       // The web link has its thinking helper, so the way to the laptop's copy is not needed.
       if (claudeOn && !homeBridge) document.getElementById('use-laptop').hidden = true;
     }, function () {});
@@ -3809,17 +3846,22 @@
       return { role: 'agent', text: said.text.slice(0, MAX_ANSWER), rich: true, by: 'claude' };
     }, function () { clearInterval(timer); return null; });
   }
-  function claudeAsk(kind, text) {
+  function claudeAsk(kind, text, title) {
     return fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ kind: kind, text: text }) })
+                              body: JSON.stringify({ kind: kind, text: text, title: title || '' }) })
       .then(function (response) { return response.json(); })
       .then(function (said) { return said && typeof said.text === 'string' ? said : { text: '', fault: 'failed' }; },
             function () { return { text: '', fault: 'offline' }; });
   }
   // last: the game in this chat to change, or null. fresh: the new game asked for.
-  function claudeGame(last, fresh, query, pending) {
+  function claudeGame(last, fresh, query, pending, real) {
+    // "A random game": the idea is Hig Code's to pick.
+    var lucky = !last && !real && makerSpec(higName(fresh).replace(/\s*games?$/i, '')).lucky;
+    var name = real ? 'own game' : lucky ? 'surprise game' : higName(fresh);
     var began = Date.now();
-    var doing = last ? 'Changing your game' : 'Building your ' + shorten(fresh, 40) + ' game';
+    var doing = (higOn ? 'I sent this to Hig Code, and it is writing the code. ' : '') +
+      (last ? 'Changing your game' : 'Building your ' + name);
+    var title = last ? 'Change the game: ' + query : 'Make a game: ' + (real ? 'something like ' + real : higName(fresh));
     function tick() {
       if (!pending.parentNode) return;
       pending.firstChild.textContent = doing + '… ' + Math.round((Date.now() - began) / 1000) +
@@ -3828,9 +3870,9 @@
     tick();
     var timer = setInterval(tick, 1000);
     var old = last ? (lastGame([last]) || '') : '';
-    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh)
-      : old ? claudeAsk('edit', 'The game:\n' + old + '\n\nThe change to make: ' + query)
-      : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query);
+    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh + (lucky ? '\n\nThey want a surprise. Pick an unusual, fun idea of your own.' : '') + (real ? '\n\n' + real + ' is someone else\'s game. Make an original game for someone who likes that kind of game, with its own name, look, characters, levels and twist.' : ''), title)
+      : old ? claudeAsk('edit', 'The game:\n' + old + '\n\nThe change to make: ' + query, title)
+      : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query, title);
     return ask.then(function (said) {
       clearInterval(timer);
       var code = '';
@@ -3842,12 +3884,13 @@
       }
       if (code && code.length <= MAX_CODE && code !== old) {
         return { role: 'agent', by: 'claude', code: code,
-                 text: last ? 'Done! I changed your game.' : "Here's your " + shorten(fresh, 40) + ' game!',
+                 text: last ? 'Done! I changed your game.' : real ? "I can't copy " + shorten(real, 30) + ", so here's a game of our own for people who like it!" : "Here's your " + name + '!',
                  detail: 'Click the game first so the keys work. ' +
                    (last ? 'If something is off, tell me what to fix.' : 'Ask me to add or change anything in it.') };
       }
       return { role: 'agent', notice: true,
                text: said.fault === 'login' ? 'Claude on this laptop is not logged in.'
+                 : said.fault === 'stopped' ? 'The Hig Code window was closed before it was done.'
                  : said.fault === 'slow' ? 'That took too long this time.' : "I couldn't do that one this time.",
                detail: said.fault === 'login' ? 'Open Hig Code Terminal, type "claude auth login" and follow the steps. Then ask me again.'
                  : 'Ask again and I will have another go.' };
@@ -4817,7 +4860,9 @@
       // An add-on Laptop Agent knows how to build itself comes first.
       var tweak = (!picture && tweakPlain(query) && (editAsked(query) || tweakAsked(query))) ? gameTweak(chat.messages.slice(-7), query) : null;
       // Is this message asking for a change to the game in this chat?
-      var changing = !picture && !greeted && (editAsked(query) || (tweakAsked(query) && !game));
+      // "Make chess" is a new game, even with another game already in the chat.
+      var loose = (claudeOn && !game && !chatReply && !shop && !news && !weather) ? looseGame(query) : '';
+      var changing = !picture && !greeted && !loose && (editAsked(query) || (tweakAsked(query) && !game));
       if (tweak) {
         pending.firstChild.textContent = 'Changing your game…';
         return wait(1200).then(function () { return tweak; });
@@ -4825,8 +4870,8 @@
       // What it cannot build by itself goes to Claude on this laptop: a
       // change to the game in this chat, or a game it has no ready-made kind for.
       var seen = changing ? lastGameMessage(chat.messages.slice(-7)) : null;
-      var fresh = (!seen && game && game.kind) ? makerWanted(game) : '';
-      if (claudeOn && !picture && (seen || fresh)) return claudeGame(seen, fresh, query, pending);
+      var fresh = seen ? '' : game ? higWanted(game, query) : loose;
+      if (claudeOn && !picture && (seen || fresh)) return claudeGame(seen, fresh, query, pending, game && game.real);
       // With a key, the AI brain does everything. It reads each message
       // first and only writes a game when it is really being asked for one
       // now; talk about a game gets an answer or a question instead.

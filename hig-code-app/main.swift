@@ -233,8 +233,12 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     // Pictures shown in the strip at the top of the window, by number.
     private var pictures: [Int: URL] = [:]
     private var nextPicture = 1
+    // A command to run as soon as the shell is up, for a job from Laptop Agent.
+    private var firstCommand: String?
+    var idle: Bool { shell.running && shell.foreground() == nil }
 
-    init(page: String) {
+    init(page: String, command: String? = nil) {
+        firstCommand = command
         self.page = page
         let config = WKWebViewConfiguration()
         let bridge = Bridge()
@@ -389,6 +393,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     private func startShell() {
         if !shell.start(cols: size.cols, rows: size.rows) {
             show(Data("Hig Code couldn't start the shell.\r\n".utf8))
+        } else if let command = firstCommand {
+            firstCommand = nil
+            typeIn(command)
         }
     }
 
@@ -767,6 +774,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var code: AgentWindow?
     private var camera: CameraWindow?
     private var page = ""
+    private var ready = false
+    private var jobs: [String] = []
+    private weak var jobWindow: TerminalWindow?
+
+    // Laptop Agent's helper hands over a job by opening its ticket file
+    // with this app. Only a ticket in the helper's own folder counts, and
+    // all it can start is the job program that is inside this app.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            let folder = url.standardizedFileURL.deletingLastPathComponent()
+            let home = NSHomeDirectory() + "/Library/Application Support/LaptopAgent/jobs"
+            guard url.lastPathComponent == "build.higjob", folder.deletingLastPathComponent().path == home,
+                  folder.lastPathComponent.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { continue }
+            jobs.append(folder.path)
+        }
+        if ready { startJobs() }
+    }
+    private func startJobs() {
+        guard let program = Bundle.main.url(forResource: "job", withExtension: "py")?.path else { return }
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        for folder in jobs {
+            let command = "clear; /usr/bin/python3 \(quoted(program)) \(quoted(folder))\r"
+            // The same window is used again when its last job is finished.
+            if let open = jobWindow, open.idle {
+                open.typeIn(command)
+                open.window.orderFrontRegardless()
+            } else {
+                jobWindow = addWindow(command: command)
+                jobWindow?.window.title = "Hig Code: building for Laptop Agent"
+                jobWindow?.window.orderFrontRegardless()
+            }
+        }
+        jobs = []
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let url = Bundle.main.url(forResource: "term", withExtension: "html"),
@@ -776,12 +817,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             page = "<body style='background:#1b1c1b;color:#fff;font:14px sans-serif;padding:20px'>Hig Code is missing a file. Build it again.</body>"
         }
         buildMenu()
+        ready = true
+        // Opened for a job: just the job's window, and the browser stays in use.
+        if !jobs.isEmpty { startJobs(); return }
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc func newWindow(_ sender: Any?) {
-        let one = TerminalWindow(page: page)
+        addWindow(command: nil).window.makeKeyAndOrderFront(nil)
+    }
+    @discardableResult
+    private func addWindow(command: String?) -> TerminalWindow {
+        let one = TerminalWindow(page: page, command: command)
         one.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
         one.onOpenCode = { [weak self] in self?.openCode(nil) }
@@ -791,7 +839,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             one.window.setFrameOrigin(NSPoint(x: origin.x + 26, y: origin.y - 26))
         }
         windows.append(one)
-        one.window.makeKeyAndOrderFront(nil)
+        return one
     }
 
     @objc func startClaude(_ sender: Any?) {
