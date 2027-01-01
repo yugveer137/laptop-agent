@@ -652,6 +652,7 @@
     <ul class="chat-list" id="chat-list"></ul>
     <button class="link" id="open-teach" type="button">Teach Laptop Agent</button>
     <button class="link" id="open-brain" type="button">Add a free AI brain</button>
+    <button class="link" id="pick-ai" type="button" hidden></button>
     <button class="link" id="use-laptop" type="button" hidden>Use the AI on this laptop</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
@@ -804,7 +805,7 @@
       screens[key].hidden = key !== name;
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
-    if (name === 'chats') showJobs();
+    if (name === 'chats') { showJobs(); lookAgain(); }
     var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
@@ -3430,10 +3431,13 @@
   }
   // What to ask Hig Code for: anything that isn't exactly one of the
   // ready-made games, in the person's own words.
+  var BARE_ASK = /^(?:(?:please|pls|hey|hi|ok|okay|now|can|could|will|would|you|u|i|we|want|wanna|need|like|to|let'?s|lets|make|build|create|code|program|design|write|play|start|open|give|do|have|me|us|a|an|the|some|any|one|new|another|small|little|tiny|big|cool|fun|nice|good|great|different|more|games?|for|just|so|thanks?)[\s,.!?]*)+$/i;
   function higWanted(game, query) {
     if (!game) return looseGame(query);
     if (game.real) return query;
-    if (!game.kind) return '';
+    // "Make a game" on its own gets asked what kind. With anything more in
+    // it, like "a game where a squirrel juggles acorns", that is the game.
+    if (!game.kind) return BARE_ASK.test(query.trim()) ? '' : query;
     // "A cooking game" only gives a picture to a catching game, so it goes
     // too. Named kinds, like snake or 3D car racing, are ready-made.
     var themed = game.kind.arcade && (game.kind.weak || !game.kind.words.test(query));
@@ -3911,19 +3915,45 @@
   function localBridge() {
     try { return window.webkit.messageHandlers.laptopBrain || homeBridge; } catch (e) { return homeBridge; }
   }
-  // ---- Claude on this laptop ----
+  // ---- The AI on this laptop ----
   // The laptop's own copy of the page comes from a small helper program.
   // What Laptop Agent cannot build by itself is sent to that helper, which
-  // passes it to the Claude program on this laptop (the one Hig Code
-  // Terminal runs). Claude thinks it through and writes the game.
+  // has Hig Code Terminal write it with an AI on this laptop: Ollama, or the
+  // Claude program. With both there, Ollama is used unless Claude is picked.
+  // claudeOn: one of the two is ready. higOn: Hig Code can work with it.
   var claudeOn = false, higOn = false;
+  var laptopHas = null, laptopAI = '';
+  var LAPTOP_AI = 'laptopAgent.laptopAI';
+  function setLaptopAI(state) {
+    laptopHas = state || {};
+    var wish = '';
+    try { wish = localStorage.getItem(LAPTOP_AI) || ''; } catch (e) {}
+    laptopAI = laptopHas.ollama && !(wish === 'claude' && laptopHas.ready) ? 'ollama' : laptopHas.ready ? 'claude' : '';
+    claudeOn = !!laptopAI;
+    higOn = !!(laptopAI === 'ollama' ? laptopHas.higOllama : laptopHas.hig);
+    // The button to change it is only there when there is a choice.
+    var pick = document.getElementById('pick-ai');
+    pick.hidden = !(laptopHas.ollama && laptopHas.ready);
+    pick.textContent = laptopAI === 'ollama' ? 'AI: Ollama (change to Claude Code)' : 'AI: Claude Code (change to Ollama)';
+  }
+  // Looks again, since Ollama may have been added or taken away. It never
+  // holds up a chat for long, and a laptop with no helper is left alone.
+  function lookAgain() {
+    if (!laptopHas) return Promise.resolve();
+    var asked = fetch(claudeBase + '/claude').then(function (response) { return response.json(); })
+      .then(setLaptopAI).catch(function () {});
+    return Promise.race([asked, wait(1500)]);
+  }
+  document.getElementById('pick-ai').addEventListener('click', function () {
+    try { localStorage.setItem(LAPTOP_AI, laptopAI === 'ollama' ? 'claude' : 'ollama'); } catch (e) {}
+    setLaptopAI(laptopHas);
+  });
   // The laptop's own copy asks its helper directly. The web link asks
   // through the helper's safe door, which only a laptop with the helper has.
   var claudeBase = homeBridge ? '' : 'https://localhost:8792';
   if (homeBridge || location.origin === 'https://yugveer137.github.io') {
     fetch(claudeBase + '/claude').then(function (response) { return response.json(); }).then(function (state) {
-      claudeOn = !!(state && state.ready);
-      higOn = !!(state && state.hig);
+      setLaptopAI(state);
       // The web link has its thinking helper, so the way to the laptop's copy is not needed.
       if (claudeOn && !homeBridge) document.getElementById('use-laptop').hidden = true;
     }, function () {});
@@ -3931,7 +3961,7 @@
   // Anything that is not a game goes to the helper as a question, with a
   // web search first when the message asks about the world.
   function claudeChat(messages, query, pending) {
-    var began = Date.now();
+    var began = Date.now(), who = laptopAI === 'ollama' ? 'laptop' : 'claude';
     function tick() {
       pending.firstChild.textContent = 'Thinking… ' + Math.round((Date.now() - began) / 1000) + ' seconds so far.';
     }
@@ -3948,12 +3978,12 @@
     }).then(function (said) {
       clearInterval(timer);
       if (!said.text) return null;
-      return { role: 'agent', text: said.text.slice(0, MAX_ANSWER), rich: true, by: 'claude' };
+      return { role: 'agent', text: said.text.slice(0, MAX_ANSWER), rich: true, by: who };
     }, function () { clearInterval(timer); return null; });
   }
   function claudeAsk(kind, text, title) {
     return fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ kind: kind, text: text, title: title || '' }) })
+                              body: JSON.stringify({ kind: kind, text: text, title: title || '', brain: laptopAI }) })
       .then(function (response) { return response.json(); })
       .then(function (said) { return said && typeof said.text === 'string' ? said : { text: '', fault: 'failed' }; },
             function () { return { text: '', fault: 'offline' }; });
@@ -3963,31 +3993,52 @@
     // "A random game": the idea is Hig Code's to pick.
     var lucky = !last && !real && makerSpec(higName(fresh).replace(/\s*games?$/i, '')).lucky;
     var name = real ? 'own game' : lucky ? 'surprise game' : higName(fresh);
-    var began = Date.now();
-    var doing = (higOn ? 'I sent this to Hig Code, and it is writing the code. ' : '') +
+    var began = Date.now(), small = laptopAI === 'ollama';
+    var doing = (higOn ? 'I sent this to Hig Code, and it is writing the code' + (small ? ' with Ollama' : '') + '. ' : '') +
       (last ? 'Changing your game' : 'Building your ' + name);
     var title = last ? 'Change the game: ' + query : 'Make a game: ' + (real ? 'something like ' + real : higName(fresh));
     function tick() {
       pending.firstChild.textContent = doing + '… ' + Math.round((Date.now() - began) / 1000) +
-        ' seconds so far. This one takes a minute or two.';
+        ' seconds so far. This one takes ' + (small ? 'a few minutes.' : 'a minute or two.');
     }
     tick();
     var timer = setInterval(tick, 1000);
     var old = last ? (lastGame([last]) || '') : '';
-    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh + '\n\nTheir own words, with every detail they want: ' + query.slice(0, 1500) + (lucky ? '\n\nThey want a surprise. Pick an unusual, fun idea of your own.' : '') + (real ? '\n\n' + real + ' is someone else\'s game. Make an original game for someone who likes that kind of game, with its own name, look, characters, levels and twist.' : ''), title)
+    function ask0() { return !last ? claudeAsk('make', 'Make this game: ' + fresh + '\n\nTheir own words, with every detail they want: ' + query.slice(0, 1500) + (lucky ? '\n\nThey want a surprise. Pick an unusual, fun idea of your own.' : '') + (real ? '\n\n' + real + ' is someone else\'s game. Make an original game for someone who likes that kind of game, with its own name, look, characters, levels and twist.' : ''), title)
       : old ? claudeAsk('edit', 'The game:\n' + old + '\n\nThe change to make: ' + query, title)
-      : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query, title);
-    return ask.then(function (said) {
-      clearInterval(timer);
-      var code = '';
-      if (said.text && old) {
-        var patched = applyPatch(old, said.text);
-        code = patched && !patched.fault ? patched.code : gameCode(said.text);
-      } else if (said.text) {
-        code = gameCode(said.text);
+      : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query, title); }
+    // The edits put into the game, or a whole new one. Settles with the code,
+    // or '' after a second go did not work either.
+    function patch(game, change, again) {
+      return claudeAsk('edit', 'The game:\n' + game + '\n\nThe change to make: ' + change, title).then(function (said) {
+        return finish(said, game, change, again);
+      });
+    }
+    function finish(said, game, change, again) {
+      var patched = said.text && game ? applyPatch(game, said.text) : null;
+      var code = patched ? patched.code : gameCode(said.text);
+      if (!code || code === game) return settle('');
+      var wrong = codeFault(code);
+      // A game from one of the smaller AIs is also played for a moment first.
+      return wrong || !small ? settle(wrong) : tryGame(code).then(settle);
+      function settle(broken) {
+        if (code && !broken && code !== game) return { code: code };
+        if (said.fault || again) return { fault: said.fault || 'broken' };
+        // One more go: a broken game is mended, and a change that did not
+        // land is asked for again.
+        if (broken && !game) return patch(code, 'Fix this error so that the game runs: ' + broken, true);
+        if (broken) return patch(game, change + '\n\nYour last edits broke the game with this error: ' + broken + '. Send new, careful edits.', true);
+        if (game && game.length <= LOCAL_EDIT_MOST && game.indexOf('// GAME STARTS') === -1) return claudeAsk('make', editAsk(game, change), title).then(function (more) { return finish(more, '', change, true); });
+        if (game) return patch(game, change + '\n\nYour last reply had no edits that fit. Copy the FIND lines exactly from the game.', true);
+        // Nothing that could be used: the whole thing is asked for once more.
+        return ask0().then(function (more) { return finish(more, '', change, true); });
       }
+    }
+    return ask0().then(function (said) { return finish(said, old, query, false); }).then(function (said) {
+      clearInterval(timer);
+      var code = said.code || '';
       if (code && code.length <= MAX_CODE && code !== old) {
-        return { role: 'agent', by: 'claude', code: code,
+        return { role: 'agent', by: small ? 'laptop' : 'claude', code: code,
                  text: last ? 'Done! I changed your game.' : real ? "I can't copy " + shorten(real, 30) + ", so here's a game of our own for people who like it!" : "Here's your " + name + '!',
                  detail: 'Click the game first so the keys work. ' +
                    (last ? 'If something is off, tell me what to fix.' : 'Ask me to add or change anything in it.') };
@@ -3995,8 +4046,12 @@
       return { role: 'agent', notice: true,
                text: said.fault === 'login' ? 'Claude on this laptop is not logged in.'
                  : said.fault === 'stopped' ? 'The Hig Code window was closed before it was done.'
+                 : said.fault === 'noollama' ? "I couldn't open Ollama on this laptop."
+                 : said.fault === 'big' ? 'This game is too big for the AI on this laptop to change.'
                  : said.fault === 'slow' ? 'That took too long this time.' : "I couldn't do that one this time.",
                detail: said.fault === 'login' ? 'Open Hig Code Terminal, type "claude auth login" and follow the steps. Then ask me again.'
+                 : said.fault === 'noollama' ? 'Open the Ollama app, make sure it has an AI downloaded, and ask again.'
+                 : said.fault === 'big' ? (laptopHas && laptopHas.ready ? 'On the chats page, change the AI to Claude Code and ask again.' : 'Ask for a new, smaller game instead.')
                  : 'Ask again and I will have another go.' };
     });
   }
@@ -4415,6 +4470,14 @@
     });
     return { code: code, count: count, fault: fault };
   }
+  // A mistake in a game's code that would stop it from starting, or ''.
+  function codeFault(code) {
+    var fault = '';
+    (code.match(/<script>[\s\S]*?<\/script>/g) || []).forEach(function (script) {
+      try { new Function(script.slice(8, -9)); } catch (e) { if (e instanceof SyntaxError) fault = fault || e.message; }
+    });
+    return fault;
+  }
   function localPatch(old, change, model, onPiece) {
     var bridge = localBridge();
     if (!bridge) return Promise.resolve(null);
@@ -4556,6 +4619,44 @@
     if (!head) return GAME_GUARD + code;
     var at = head.index + head[0].length;
     return code.slice(0, at) + GAME_GUARD + code.slice(at);
+  }
+
+  // Plays a new game for a moment where it can't be seen, in the same locked
+  // box, to find out whether it crashes. Settles with the error, or ''.
+  var TRY_KEYS = ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' '];
+  function tryGame(code) {
+    return new Promise(function (done) {
+      var word = 'try' + Math.random().toString(36).slice(2);
+      var watch = '<script>(function () {' +
+        'function tell(text) { parent.postMessage({ tried: "' + word + '", error: String(text || "").slice(0, 300) }, "*"); }' +
+        'addEventListener("error", function (event) { tell(event.message || "It did not load"); });' +
+        'addEventListener("unhandledrejection", function (event) { tell(event.reason); });' +
+        'function press(kind, type) { var at = document.elementFromPoint(innerWidth / 2, innerHeight / 2) || document.body;' +
+        ' at.dispatchEvent(new window[type](kind, { bubbles: true, clientX: innerWidth / 2, clientY: innerHeight / 2 })); }' +
+        'setTimeout(function () { press("pointerdown", "PointerEvent"); press("mousedown", "MouseEvent"); press("pointerup", "PointerEvent"); press("mouseup", "MouseEvent"); press("click", "MouseEvent"); }, 500);' +
+        JSON.stringify(TRY_KEYS) + '.forEach(function (key, n) { setTimeout(function () { ["keydown", "keyup"].forEach(function (kind, k) { setTimeout(function () {' +
+        ' (document.activeElement || document.body).dispatchEvent(new KeyboardEvent(kind, { key: key, bubbles: true })); }, k * 150); }); }, 800 + n * 250); });' +
+        '}());<' + '/script>';
+      var frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.style.cssText = 'position:fixed;left:0;bottom:0;width:640px;height:420px;border:0;opacity:0;pointer-events:none;z-index:-1';
+      function end(error) {
+        window.removeEventListener('message', hear);
+        clearTimeout(timer);
+        if (frame.parentNode) frame.parentNode.removeChild(frame);
+        done(error);
+      }
+      function hear(event) {
+        if (event.source === frame.contentWindow && event.data && event.data.tried === word) end(String(event.data.error) || 'It crashed');
+      }
+      window.addEventListener('message', hear);
+      var timer = setTimeout(function () { end(''); }, 3500);
+      var guarded = guardCode(code);
+      frame.srcdoc = guarded.replace(GAME_GUARD, function () { return GAME_GUARD + watch; });
+      document.body.appendChild(frame);
+    });
   }
 
   // Saved games wait behind a Play button, so a long chat doesn't start
@@ -4954,7 +5055,7 @@
     // Not a search and not a question: it asks what was meant.
     var unsure = !!topic && !forced && !searchAsked(query);
 
-    wait(900).then(function () {
+    Promise.all([wait(900), lookAgain()]).then(function () {
       // An add-on Laptop Agent knows how to build itself comes first.
       var tweak = (!picture && tweakPlain(query) && (editAsked(query) || tweakAsked(query))) ? gameTweak(chat.messages.slice(-7), query) : null;
       // Is this message asking for a change to the game in this chat?

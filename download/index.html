@@ -45,6 +45,8 @@
   h2 { margin: 28px 0 8px; font-size: 17px; }
   ol { margin: 0; padding-left: 22px; }
   li { margin: 0 0 8px; }
+  li ul { margin: 6px 0 0; padding-left: 18px; }
+  code { font: 0.88em ui-monospace, Menlo, monospace; background: var(--note-bg); padding: 1px 5px; border-radius: 5px; }
   .why { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
   .card li a { color: var(--accent); }
   .back { display: block; margin: 22px auto 0; width: fit-content; font-size: 14px; color: var(--muted); }
@@ -73,7 +75,12 @@
 
   <h2>Then set it up, once</h2>
   <ol>
-    <li>You need <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> on your Mac, logged in with your own account. Games use your own Claude.</li>
+    <li>You need an AI on your Mac. One of these is enough:
+      <ul>
+        <li><a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a>, which is free and needs no account. After you install it, type <code>ollama pull qwen2.5-coder:7b</code> in Hig Code to get an AI that writes code (about 5 GB).</li>
+        <li><a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>, logged in with your own account. It makes better games.</li>
+      </ul>
+    </li>
     <li>Hig Code asks if Laptop Agent can make games on this Mac. Press <b>Set up</b>. If you don't see the question, press the <b>Set up</b> button at the top.</li>
     <li>Your Mac asks for your password or Touch ID. It is for a small helper that only your Mac can reach.</li>
     <li>When it says Done, open <a href="../">Laptop Agent</a> and ask for any game. If your browser asks to let it reach this device, press <b>Allow</b>.</li>

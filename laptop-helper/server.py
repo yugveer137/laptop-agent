@@ -45,20 +45,25 @@ PICK_UP = 20           # how long Hig Code has to take a job, in seconds
 # Chats can work side by side, up to this many at once. More wait their turn.
 a_few_at_a_time = threading.Semaphore(3)
 
-def hig_code():
-    """Where Hig Code Terminal is, or ''. """
+def hig_code(brain='claude'):
+    """Where a Hig Code Terminal that can work with this AI is, or ''. """
     for place in ('~/Applications', '/Applications'):
         app = os.path.join(os.path.expanduser(place), 'Hig Code Terminal.app')
-        # Only a version that knows how to take a job.
-        if os.path.exists(os.path.join(app, 'Contents/Resources/job.py')):
-            return app
+        # Only a version that knows how to take a job, and for Ollama only
+        # one that knows about Ollama: an older one would ask Claude instead.
+        try:
+            with open(os.path.join(app, 'Contents/Resources/job.py'), encoding='utf-8') as file:
+                if brain == 'claude' or 'def ask_ollama' in file.read():
+                    return app
+        except OSError:
+            pass
     return ''
 
 
-def send_to_hig(kind, text, title):
+def send_to_hig(kind, text, title, brain):
     """Gives the job to Hig Code and waits. Returns (text, fault), or None
     if Hig Code did not take it."""
-    app = hig_code()
+    app = hig_code(brain)
     if not app:
         return None
     folder = os.path.join(JOBS, uuid.uuid4().hex)
@@ -66,7 +71,7 @@ def send_to_hig(kind, text, title):
     try:
         ticket = os.path.join(folder, 'build.higjob')
         with open(os.path.join(folder, 'request.json'), 'w', encoding='utf-8') as file:
-            json.dump({'kind': kind, 'text': text, 'title': title}, file)
+            json.dump({'kind': kind, 'text': text, 'title': title, 'brain': brain}, file)
         open(ticket, 'w').close()
         # -g: the window opens without taking the keyboard from the browser.
         if subprocess.run(['/usr/bin/open', '-g', '-a', app, ticket], capture_output=True).returncode != 0:
@@ -98,10 +103,10 @@ def send_to_hig(kind, text, title):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def do_work(kind, text, title):
+def do_work(kind, text, title, brain):
     with a_few_at_a_time:
-        done = send_to_hig(kind, text, title) if kind != 'chat' else None
-        return done if done is not None else job.ask(kind, text)
+        done = send_to_hig(kind, text, title, brain) if kind != 'chat' else None
+        return done if done is not None else job.ask(kind, text, None, brain)
 
 
 class Helper(SimpleHTTPRequestHandler):
@@ -150,7 +155,8 @@ class Helper(SimpleHTTPRequestHandler):
         if path == '/claude':
             if not self.from_here():
                 return self.send_json(403, {'ready': False})
-            return self.send_json(200, {'ready': bool(job.find_claude()), 'hig': bool(hig_code())})
+            return self.send_json(200, {'ready': bool(job.find_claude()), 'hig': bool(hig_code()),
+                                        'ollama': job.has_ollama(), 'higOllama': bool(hig_code('ollama'))})
         # The safe door is only for /claude. Hidden files and folders (like
         # .git) are not handed out by either door.
         if '/.' in path or self.server.server_port == SAFE_PORT:
@@ -186,7 +192,7 @@ class Helper(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return self.send_json(400, {'text': '', 'fault': 'bad'})
         title = body.get('title') if isinstance(body.get('title'), str) else ''
-        said, fault = do_work(kind, text, title[:200])
+        said, fault = do_work(kind, text, title[:200], 'ollama' if body.get('brain') == 'ollama' else 'claude')
         self.send_json(200, {'text': said, 'fault': fault})
 
 

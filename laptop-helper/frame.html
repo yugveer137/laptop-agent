@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Game</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0b1020; overflow: hidden; }
+canvas { display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<script>
+var screenBox = document.getElementById('screen'), ctx = screenBox.getContext('2d');
+var W = 640, H = 420, keys = {}, mouse = { x: 320, y: 300, down: false, clicked: false };
+var score = 0, time = 0, pressed = {}, state = 'ready', endText = '', lastFrame = 0;
+function fit() {
+  W = innerWidth || 640; H = innerHeight || 420;
+  var sharp = devicePixelRatio || 1;
+  screenBox.width = W * sharp; screenBox.height = H * sharp;
+  screenBox.style.width = W + 'px'; screenBox.style.height = H + 'px';
+  ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
+}
+function pic(emoji, x, y, size) {
+  ctx.font = (size || 40) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff'; ctx.fillText(emoji, x, y);
+}
+function write(text, x, y, size, color) {
+  ctx.font = '600 ' + (size || 20) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color || '#fff'; ctx.fillText(text, x, y);
+}
+function box(x, y, w, h, color) { ctx.fillStyle = color || '#fff'; ctx.fillRect(x, y, w, h); }
+function ball(x, y, r, color) { ctx.fillStyle = color || '#fff'; ctx.beginPath(); ctx.arc(x, y, Math.max(0, r), 0, 7); ctx.fill(); }
+function line(x1, y1, x2, y2, width, color) {
+  ctx.strokeStyle = color || '#fff'; ctx.lineWidth = width || 2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+function rnd(from, to) { return from + Math.random() * (to - from); }
+function near(a, b, distance) { return Math.hypot(a.x - b.x, a.y - b.y) < distance; }
+function lose(text) { if (state === 'on') { state = 'over'; endText = text || 'Game over'; } }
+function win(text) { if (state === 'on') { state = 'over'; endText = text || 'You win!'; } }
+fit();
+var game = (function () {
+// GAME STARTS
+// GAME ENDS
+  return { title: typeof title === 'string' ? title : 'Game', how: typeof how === 'string' ? how : '',
+           start: start, step: step, draw: draw, points: function () { return score; } };
+}());
+document.title = game.title;
+var NAMES = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'space', Enter: 'enter', a: 'left', d: 'right', w: 'up', s: 'down' };
+function go() { score = 0; time = 0; pressed = {}; mouse.clicked = false; fit(); state = 'on'; game.start(); }
+addEventListener('keydown', function (event) {
+  var name = NAMES[event.key] || event.key.toLowerCase();
+  if (/^Arrow| /.test(event.key)) event.preventDefault();
+  if (state !== 'on' && !event.repeat && (name === 'space' || name === 'enter')) { go(); return; }
+  if (!event.repeat) pressed[name] = true;
+  keys[name] = true;
+});
+addEventListener('keyup', function (event) { keys[NAMES[event.key] || event.key.toLowerCase()] = false; });
+addEventListener('blur', function () { keys = {}; mouse.down = false; });
+function point(event) { mouse.x = event.clientX; mouse.y = event.clientY; }
+screenBox.addEventListener('pointermove', point);
+screenBox.addEventListener('pointerdown', function (event) {
+  point(event);
+  if (state !== 'on') { if (state === 'ready' || performance.now() - endedAt > 500) go(); return; }
+  mouse.down = true; mouse.clicked = true;
+});
+addEventListener('pointerup', function () { mouse.down = false; });
+addEventListener('resize', fit);
+var endedAt = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  var dt = Math.min(0.05, (now - lastFrame) / 1000 || 0);
+  lastFrame = now;
+  ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, H);
+  if (state === 'on') {
+    time += dt;
+    game.step(dt);
+    pressed = {}; mouse.clicked = false;
+    if (state === 'over') endedAt = now;
+  }
+  if (state !== 'ready') {
+    ctx.save(); game.draw(); ctx.restore();
+    write('Score ' + Math.floor(game.points()), W / 2, 20, 18);
+  }
+  if (state === 'on') return;
+  ctx.fillStyle = 'rgba(8, 12, 26, .72)'; ctx.fillRect(0, 0, W, H);
+  var wide = Math.min(1, W / 560);
+  write(state === 'over' ? endText : game.title, W / 2, H * 0.34, 34 * wide);
+  if (state === 'ready') write(game.how, W / 2, H * 0.5, Math.min(18, W / Math.max(20, game.how.length) * 1.8), '#b9c4e6');
+  else write('Score ' + Math.floor(game.points()), W / 2, H * 0.5, 22 * wide, '#ffd166');
+  write(state === 'over' ? 'Click to play again' : 'Click to start', W / 2, H * 0.68, 20 * wide, '#7fe0b8');
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

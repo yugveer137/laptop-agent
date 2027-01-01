@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets up Laptop Agent's helper on this Mac, so Laptop Agent can send games to
-# Hig Code and have Claude write them.
+# Hig Code and have an AI on this Mac write them: Ollama or Claude.
 #
 # Hig Code Terminal runs this when "Set up" is pressed. From a copy of the
 # project's folder it can also be run by hand:
@@ -8,7 +8,8 @@
 #     bash laptop-helper/install.sh
 #
 # What it does, all of it on this Mac only:
-#   1. Checks that the Claude program is here and logged in.
+#   1. Checks that there is an AI here: Ollama with an AI downloaded in it, or
+#      the Claude program, logged in. One of the two is enough.
 #   2. Makes a certificate for "localhost" and asks the Mac to trust it, so
 #      the Laptop Agent web link is allowed to talk to the helper. The Mac
 #      asks for your password or Touch ID for this.
@@ -27,7 +28,7 @@ WEB="https://yugveer137.github.io"
 
 stop() { echo; echo "Not finished: $1"; [ -n "$2" ] && echo "$2"; echo; exit 1; }
 trusted() { security verify-cert -c "$CERT" -p ssl -n localhost -L -q >/dev/null 2>&1; }
-answers() { curl -s -m 5 -H "Origin: $WEB" https://localhost:8792/claude 2>/dev/null | grep -q '"ready": true'; }
+answers() { curl -s -m 5 -H "Origin: $WEB" https://localhost:8792/claude 2>/dev/null | grep -q '"hig"'; }
 
 if [ "$1" = "remove" ]; then
   launchctl bootout "gui/$(id -u)/$NAME" 2>/dev/null
@@ -47,24 +48,40 @@ fi
 
 echo "Setting up Laptop Agent on this Mac"
 echo
-echo "1. Looking for Claude..."
+echo "1. Looking for an AI on this Mac..."
 # The helper is a Python program. Macs get Python with Apple's own free tools.
 if ! xcode-select -p >/dev/null 2>&1; then
   xcode-select --install >/dev/null 2>&1
   stop "this Mac needs Apple's free Command Line Tools first." \
        "Your Mac is asking about them in a box now. Press Install, wait until it is done, then press Set up again."
 fi
-CLAUDE="$(cd "$HERE" && /usr/bin/python3 -B -c 'import job; print(job.find_claude())')"
-if [ -z "$CLAUDE" ]; then
-  stop "Claude is not on this Mac yet." \
-       "Get Claude Code from https://claude.com/claude-code and log in. Then press Set up again."
+ask() { (cd "$HERE" && /usr/bin/python3 -B -c "import job; print($1)"); }
+found=""
+if [ "$(ask 'job.has_ollama()')" = "True" ]; then
+  echo "   Ollama is here. Laptop Agent will use it."
+  found=yes
 fi
-export PATH="$(dirname "$CLAUDE"):$PATH"
-if ! (cd /tmp && "$CLAUDE" -p --tools "" --strict-mcp-config --no-session-persistence "Reply with the word READY." </dev/null 2>/dev/null | grep -q READY); then
-  stop "Claude is here but did not answer." \
-       "Log in by typing  claude auth login  here. Then press Set up again."
+CLAUDE="$(ask 'job.find_claude()')"
+if [ -n "$CLAUDE" ]; then
+  export PATH="$(dirname "$CLAUDE"):$PATH"
+  if (cd /tmp && "$CLAUDE" -p --tools "" --strict-mcp-config --no-session-persistence "Reply with the word READY." </dev/null 2>/dev/null | grep -q READY); then
+    echo "   Claude answered."
+    found=yes
+  elif [ -z "$found" ]; then
+    stop "Claude is here but did not answer." \
+         "Log in by typing  claude auth login  here. Then press Set up again."
+  fi
 fi
-echo "   Claude answered."
+if [ -z "$found" ]; then
+  if [ -n "$(ask 'job.ollama_app()')" ]; then
+    stop "Ollama is here but has no AI in it yet." \
+         "Open Terminal and type  ollama pull qwen2.5-coder:7b  (about 5 GB). Then press Set up again."
+  fi
+  stop "there is no AI on this Mac yet. You need one of these:" \
+       "  Ollama: free, from https://ollama.com  Then type  ollama pull qwen2.5-coder:7b  (about 5 GB).
+  Claude Code: from https://claude.com/claude-code  Log in with your own account.
+Then press Set up again."
+fi
 
 echo "2. The certificate for this Mac..."
 mkdir -p "$KEPT" && chmod 700 "$KEPT" || stop "a folder could not be made."
@@ -109,10 +126,10 @@ case "$HERE" in
       RUN="$old"
     else
       # A newer helper than the one that is running has to be started again.
-      for file in server.py job.py; do
+      for file in server.py job.py frame.html; do
         cmp -s "$HERE/$file" "$KEPT/helper/app/$file" || newer=yes
       done
-      mkdir -p "$KEPT/helper/app" && cp "$HERE/server.py" "$HERE/job.py" "$KEPT/helper/app/" ||
+      mkdir -p "$KEPT/helper/app" && cp "$HERE/server.py" "$HERE/job.py" "$HERE/frame.html" "$KEPT/helper/app/" ||
         stop "the helper could not be copied."
       RUN="$KEPT/helper/app/server.py"
     fi ;;

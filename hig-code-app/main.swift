@@ -866,7 +866,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let box = NSAlert()
         box.messageText = "Let Laptop Agent make games on this Mac?"
         box.informativeText = """
-        You ask Laptop Agent for a game, and Hig Code opens a window and writes the code. It uses your own Claude, so you need Claude Code on this Mac, logged in.
+        You ask Laptop Agent for a game, and Hig Code opens a window and writes the code. It uses an AI on your own Mac: Ollama, which is free, or Claude Code with your own login. You need one of the two.
 
         Setting up puts a small helper on this Mac that starts when you log in. Only this Mac can reach it, and it only answers Laptop Agent. Your Mac will ask for your password or Touch ID, to trust a certificate made here for it.
 

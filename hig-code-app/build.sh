@@ -18,7 +18,7 @@ rm -f build/HigCode-arm64 build/HigCode-x86_64
 cp term.html "$APP/Contents/Resources/term.html"
 # The program that does a job sent by Laptop Agent, and the helper that "Set
 # up" puts on a Mac so Laptop Agent can send those jobs.
-for file in job.py server.py install.sh; do
+for file in job.py frame.html server.py install.sh; do
   cp "../laptop-helper/$file" "$APP/Contents/Resources/$file"
 done
 
