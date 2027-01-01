@@ -11,11 +11,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Built for both kinds of Mac (Apple chip and Intel), from macOS 13 on, so the
 # copy people download from the web link can open on theirs too.
 for chip in arm64 x86_64; do
-  swiftc -O -swift-version 5 -target "$chip-apple-macos13.0" main.swift -o "build/HigCode-$chip" -framework Cocoa -framework WebKit -framework AVFoundation
+  swiftc -O -swift-version 5 -target "$chip-apple-macos13.0" main.swift skydive.swift -o "build/HigCode-$chip" -framework Cocoa -framework WebKit -framework AVFoundation &
+  pids="$pids $!"
 done
+for pid in $pids; do wait "$pid"; done
 lipo -create build/HigCode-arm64 build/HigCode-x86_64 -output "$APP/Contents/MacOS/HigCode"
 rm -f build/HigCode-arm64 build/HigCode-x86_64
 cp term.html "$APP/Contents/Resources/term.html"
+# What Skydive tells Claude. The helper also looks for this file, to see if this
+# Hig Code is new enough to have Skydive.
+cp skydive.txt "$APP/Contents/Resources/skydive.txt"
 # The program that does a job sent by Laptop Agent, and the helper that "Set
 # up" puts on a Mac so Laptop Agent can send those jobs.
 for file in job.py frame.html server.py install.sh; do
@@ -60,9 +65,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# A plain signature, not one from a paid Apple developer account. This Mac
-# opens it as it is; a Mac that downloads it asks its owner first.
-codesign --force --sign - "$APP" >/dev/null 2>&1
+# The same signature every time, so a Mac remembers what Hig Code may do after
+# an update. It is not from a paid Apple developer account: a Mac that
+# downloads the app asks its owner first.
+sh sign.sh "$APP" 2>/dev/null
 echo "Built $APP"
 
 # The file the download page (../download/) gives out.

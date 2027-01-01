@@ -173,6 +173,9 @@
   .tokens.low .tokens-fill { background: var(--error); }
   .tokens-note { font-size: 13px; color: var(--muted); }
 
+  .sky { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 10px; }
+  .sky[hidden] { display: none; }
+  .sky-ball { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #409eff 45%, #1a40d9); box-shadow: 0 0 8px #409eff; }
   .plan, .creator-box {
     display: block; width: 100%; margin: 0 0 10px; padding: 14px 16px; text-align: left;
     background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
@@ -677,6 +680,8 @@
       <div class="tokens-note"></div>
     </div>
     <button class="primary" id="make-chat" type="button">Make a chat</button>
+    <button class="secondary sky" id="skydive" type="button" hidden><span class="sky-ball" aria-hidden="true"></span>Skydive</button>
+    <p class="move-note" id="skydive-note" role="status" hidden></p>
     <p class="empty" id="chat-empty">No chats yet.</p>
     <ul class="chat-list" id="chat-list"></ul>
     <button class="link" id="older-chats" type="button" hidden></button>
@@ -4340,6 +4345,36 @@
       if (claudeOn && !homeBridge) document.getElementById('use-laptop').hidden = true;
     }, function () {});
   }
+  // The Skydive button. It sends a signal to Hig Code on this Mac, which shows
+  // a ball that does small jobs in other apps. The job is typed to the ball:
+  // this page can open it, and nothing more.
+  var skyButton = document.getElementById('skydive'), skyNote = document.getElementById('skydive-note');
+  skyButton.hidden = !(/Mac/.test(navigator.platform || '') && !(navigator.maxTouchPoints > 1));
+  function saySky(text, link) {
+    skyNote.textContent = text;
+    skyNote.hidden = !text;
+    if (!link) return;
+    var get = document.createElement('a');
+    get.href = 'download/';
+    get.textContent = link;
+    skyNote.appendChild(document.createTextNode(' '));
+    skyNote.appendChild(get);
+  }
+  skyButton.addEventListener('click', function () {
+    skyButton.disabled = true;
+    saySky('Opening Skydive…');
+    fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ kind: 'skydive', text: 'open' }) })
+      .then(function (response) { return response.json().then(function (said) { return response.ok ? said.fault : 'old'; }); })
+      .catch(function () { return 'missing'; })
+      .then(function (fault) {
+        skyButton.disabled = false;
+        if (!fault) saySky('Look for the blue ball at the bottom right of your screen.');
+        else if (fault === 'missing') saySky('Skydive needs Hig Code on this Mac, with "Set up" pressed.', 'Get Hig Code');
+        else if (fault === 'old') saySky('Your Hig Code is too old for Skydive. Open Hig Code and press Update.');
+        else saySky("Hig Code didn't open. Open it yourself, then press Skydive again.");
+      });
+  });
   // Anything that is not a game goes to the helper as a question, with a
   // web search first when the message asks about the world.
   function claudeChat(messages, query, pending) {

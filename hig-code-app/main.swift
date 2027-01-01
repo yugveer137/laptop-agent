@@ -939,6 +939,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var jobGiven = Date.distantPast
     private let updater = Updater()
     private var updating = false
+    private var sky: Skydive?
+    private var skyAsked = false
     private var making: Bool { jobWindow?.busy == true || Date().timeIntervalSince(jobGiven) < 3 }
 
     // Laptop Agent's helper hands over a job by opening its ticket file
@@ -948,11 +950,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls {
             let folder = url.standardizedFileURL.deletingLastPathComponent()
             let home = NSHomeDirectory() + "/Library/Application Support/LaptopAgent/jobs"
-            guard url.lastPathComponent == "build.higjob", folder.deletingLastPathComponent().path == home,
+            guard folder.deletingLastPathComponent().path == home,
                   folder.lastPathComponent.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { continue }
-            jobs.append(folder.path)
+            if url.lastPathComponent == "build.higjob" { jobs.append(folder.path) }
+            // The Skydive button. This only opens the ball: nothing in the
+            // folder is read, and the job is typed to the ball itself.
+            if url.lastPathComponent == "skydive.higjob" {
+                try? FileManager.default.createDirectory(at: folder.appendingPathComponent("taken"), withIntermediateDirectories: false)
+                skyAsked = true
+            }
         }
-        if ready { startJobs() }
+        if ready { startJobs(); if skyAsked { openSky(nil) } }
     }
     private func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func startJobs() {
@@ -989,6 +997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.updater.look { _ in } }
         refreshHelper()
         // Opened for a job: just the job's window, and the browser stays in use.
+        if skyAsked { openSky(nil); startJobs(); return }
         if !jobs.isEmpty { startJobs(); return }
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -1053,7 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tell("A game is being made right now", "Press Update again when it is done.")
             return
         }
-        if windows.contains(where: { $0.busy }) || agent != nil || code != nil {
+        if windows.contains(where: { $0.busy }) || agent != nil || code != nil || sky?.working == true {
             let box = NSAlert()
             box.messageText = "Update Hig Code now?"
             box.informativeText = "Hig Code closes and opens again. Anything still running in its windows stops, like Claude or an answer Laptop Agent is working on in here."
@@ -1110,6 +1119,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // The Skydive ball (see skydive.swift).
+    @objc func openSky(_ sender: Any?) {
+        skyAsked = false
+        if sky == nil {
+            let one = Skydive()
+            one.onClose = { [weak self] in
+                guard let self = self else { return }
+                self.sky = nil
+                // Opened only for the ball: then nothing is left to keep open.
+                if self.windows.isEmpty && self.agent == nil && self.code == nil && self.camera == nil { NSApp.terminate(nil) }
+            }
+            sky = one
+        }
+        sky?.show()
+    }
     @objc func newWindow(_ sender: Any?) {
         addWindow(command: nil).window.makeKeyAndOrderFront(nil)
     }
@@ -1183,7 +1207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { sky == nil }
 
     private func buildMenu() {
         let main = NSMenu()
@@ -1214,6 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Take Picture…", #selector(takePicture(_:)), "p", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             item("Open Laptop Agent Code", #selector(openCode(_:)), "e", target: self),
+            item("Open Skydive", #selector(openSky(_:)), "", target: self),
             .separator(),
             item("Set Up Laptop Agent on This Mac…", #selector(setUp(_:)), "", target: self),
             item("Take Laptop Agent's Helper Off…", #selector(removeSetUp(_:)), "", target: self),

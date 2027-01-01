@@ -60,6 +60,37 @@ def hig_code(brain='claude'):
     return ''
 
 
+def sky_app():
+    """Where a Hig Code that has Skydive is, or ''."""
+    for place in ('~/Applications', '/Applications'):
+        app = os.path.join(os.path.expanduser(place), 'Hig Code Terminal.app')
+        if os.path.isfile(os.path.join(app, 'Contents/Resources/skydive.txt')):
+            return app
+    return ''
+
+
+def open_sky():
+    """The Skydive button: has Hig Code show the ball. Nothing else is passed
+    on, so a web page can open the ball but never give it a job."""
+    app = sky_app()
+    if not app:
+        return 'old' if hig_code() else 'missing'
+    folder = os.path.join(JOBS, uuid.uuid4().hex)
+    os.makedirs(folder, mode=0o700)
+    try:
+        ticket = os.path.join(folder, 'skydive.higjob')
+        open(ticket, 'w').close()
+        if subprocess.run(['/usr/bin/open', '-g', '-a', app, ticket], capture_output=True).returncode != 0:
+            return 'failed'
+        for _ in range(60):
+            if os.path.exists(os.path.join(folder, 'taken')):
+                return ''
+            time.sleep(0.25)
+        return 'failed'
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def send_to_hig(kind, text, title, brain):
     """Gives the job to Hig Code and waits. Returns (text, fault), or None
     if Hig Code did not take it."""
@@ -156,7 +187,7 @@ class Helper(SimpleHTTPRequestHandler):
             if not self.from_here():
                 return self.send_json(403, {'ready': False})
             return self.send_json(200, {'ready': bool(job.find_claude()), 'hig': bool(hig_code()),
-                                        'ollama': job.has_ollama(), 'higOllama': bool(hig_code('ollama'))})
+                                        'ollama': job.has_ollama(), 'higOllama': bool(hig_code('ollama')), 'sky': bool(sky_app())})
         # The safe door is only for /claude. Hidden files and folders (like
         # .git) are not handed out by either door.
         if '/.' in path or self.server.server_port == SAFE_PORT:
@@ -187,6 +218,8 @@ class Helper(SimpleHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(size).decode('utf-8'))
             kind, text = body.get('kind'), body.get('text')
+            if kind == 'skydive':
+                return self.send_json(200, {'text': '', 'fault': open_sky()})
             if kind not in BRIEFS or not isinstance(text, str) or not text.strip() or len(text) > MOST:
                 raise ValueError
         except (ValueError, UnicodeDecodeError):
