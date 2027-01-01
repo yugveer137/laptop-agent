@@ -7,7 +7,7 @@
 // It takes no pictures of the screen and never moves the real mouse. It works
 // through the Mac's own "Accessibility" way of reading and pressing, so it can
 // only touch the one app it is working in, and only after two yeses: one to
-// the ball, and one to the Mac itself. Laptop Agent can open the ball but can
+// the ball (for that app, or once for all normal apps), and one to the Mac. Laptop Agent can open the ball but can
 // not tell it what to do: a job only ever comes from the box on the ball.
 
 import Cocoa
@@ -25,8 +25,18 @@ enum SkyRules {
         "com.apple.keychainaccess", "com.apple.passwords", "com.apple.activitymonitor", "com.apple.diskutility", "com.apple.console",
         "com.apple.directoryutility", "com.apple.migrateassistant", "com.apple.installer", "com.apple.securityagent", "com.apple.wallet",
         "com.1password", "com.agilebits", "com.bitwarden", "com.lastpass", "com.dashlane", "org.keepassxc",
-        "com.anthropic", "com.openai", "com.coinbase", "com.robinhood", "com.ledger", "io.metamask", "com.electron.ollama"
+        "com.anthropic", "com.openai", "com.coinbase", "com.robinhood", "com.ledger", "io.metamask", "com.electron.ollama",
+        "com.github.wez", "com.panic.", "com.exafunction", "dev.zed", "com.google.android.studio", "org.vim", "org.gnu.emacs",
+        "com.apple.remotedesktop", "com.apple.screensharing", "com.teamviewer", "com.philandro.anydesk", "com.parallels", "com.vmware", "com.utmapp",
+        "me.proton.pass", "com.nordpass", "com.keepersecurity", "com.authy", "com.yubico", "org.gnupg", "com.apple.certificateassistant",
+        "com.exodus", "io.exodus", "com.binance", "com.kraken", "com.electrum", "com.webull", "com.schwab", "com.etrade", "com.trezor", "io.trezor"
     ]
+    // One yes for all apps, kept until the box on the ball is unticked. The
+    // apps above stay closed to it, and risky presses are still asked about.
+    static var allApps: Bool {
+        get { UserDefaults.standard.bool(forKey: "skyAllApps") }
+        set { UserDefaults.standard.set(newValue, forKey: "skyAllApps") }
+    }
     static func allowed(_ bundle: String) -> Bool {
         let name = bundle.lowercased()
         return !name.isEmpty && !never.contains { name.hasPrefix($0) }
@@ -431,10 +441,13 @@ final class SkyBall: NSObject, NSTextFieldDelegate {
     private let go = NSButton(title: "Go", target: nil, action: nil)
     private let yes = NSButton(title: "Yes", target: nil, action: nil)
     private let no = NSButton(title: "No", target: nil, action: nil)
+    private let every = NSButton(title: "Yes to all apps", target: nil, action: nil)
     private let halt = NSButton(title: "Stop", target: nil, action: nil)
+    private let free = NSButton(checkboxWithTitle: "Use all my normal apps without asking", target: nil, action: nil)
     private let boxRow = NSStackView(), askRow = NSStackView(), all = NSStackView()
     var onJob: ((String) -> Void)?
     var onAnswer: ((Bool) -> Void)?
+    var onEvery: (() -> Void)?
     var onStop: (() -> Void)?
     var onClose: (() -> Void)?
 
@@ -498,15 +511,18 @@ final class SkyBall: NSObject, NSTextFieldDelegate {
         box.action = #selector(send)
         box.cell?.sendsActionOnEndEditing = false
         box.setAccessibilityLabel("What should Skydive do?")
-        for (button, action) in [(go, #selector(send)), (yes, #selector(sayYes)), (no, #selector(sayNo)), (halt, #selector(stop))] {
+        for (button, action) in [(go, #selector(send)), (yes, #selector(sayYes)), (no, #selector(sayNo)), (every, #selector(sayEvery)), (halt, #selector(stop))] {
             button.target = self
             button.action = action
             button.bezelStyle = .rounded
         }
         yes.bezelColor = SkyBall.tint
+        free.target = self
+        free.action = #selector(setFree)
+        free.toolTip = "Password apps, Terminal and System Settings stay off limits."
         boxRow.setViews([box, go], in: .leading)
-        askRow.setViews([yes, no], in: .leading)
-        all.setViews([head, status, boxRow, askRow, halt], in: .top)
+        askRow.setViews([yes, every, no], in: .leading)
+        all.setViews([head, status, boxRow, free, askRow, halt], in: .top)
         all.orientation = .vertical
         all.alignment = .leading
         all.spacing = 10
@@ -518,7 +534,7 @@ final class SkyBall: NSObject, NSTextFieldDelegate {
             all.trailingAnchor.constraint(equalTo: card.trailingAnchor), all.widthAnchor.constraint(equalToConstant: 330),
             head.widthAnchor.constraint(equalToConstant: 298), boxRow.widthAnchor.constraint(equalToConstant: 298)
         ])
-        rest("Tell me a job for this Mac, like “make a shopping list in Notes”. I ask before I use an app.")
+        rest("Tell me a job for this Mac, like “make a shopping list in Notes”. Press Escape any time to stop me.")
         if let screen = NSScreen.main?.visibleFrame { panel.setFrameOrigin(NSPoint(x: screen.maxX - 354, y: screen.minY + 24)) }
     }
 
@@ -547,19 +563,22 @@ final class SkyBall: NSObject, NSTextFieldDelegate {
     func rest(_ text: String) {
         status.stringValue = text
         boxRow.isHidden = false; askRow.isHidden = true; halt.isHidden = true
+        free.isHidden = false
+        free.state = SkyRules.allApps ? .on : .off
         beat(false); fit()
     }
     func busy(_ text: String) {
         status.stringValue = text
-        boxRow.isHidden = true; askRow.isHidden = true; halt.isHidden = false
+        boxRow.isHidden = true; askRow.isHidden = true; halt.isHidden = false; free.isHidden = true
         beat(true); fit()
     }
     // A question with two buttons. Neither is picked by pressing Return, so a
     // yes is always a real press.
-    func question(_ text: String, _ first: String, _ second: String) {
+    func question(_ text: String, _ first: String, _ second: String, all offer: Bool = false) {
+        every.isHidden = !offer
         status.stringValue = text
         yes.title = first; no.title = second
-        boxRow.isHidden = true; askRow.isHidden = false; halt.isHidden = false
+        boxRow.isHidden = true; askRow.isHidden = false; halt.isHidden = false; free.isHidden = true
         beat(false); fit()
         panel.orderFrontRegardless()
     }
@@ -578,6 +597,8 @@ final class SkyBall: NSObject, NSTextFieldDelegate {
     }
     @objc private func sayYes() { onAnswer?(true) }
     @objc private func sayNo() { onAnswer?(false) }
+    @objc private func sayEvery() { onEvery?() }
+    @objc private func setFree() { SkyRules.allApps = free.state == .on }
     @objc private func stop() { onStop?() }
     @objc private func close() { onClose?() }
 }
@@ -609,6 +630,10 @@ final class Skydive {
     init() {
         ball.onJob = { [weak self] text in self?.hear(text) }
         ball.onAnswer = { [weak self] yes in self?.tell { self?.answer = yes } }
+        ball.onEvery = { [weak self] in
+            SkyRules.allApps = true
+            self?.tell { self?.answer = true }
+        }
         ball.onStop = { [weak self] in self?.stop("Stopped. What next?") }
         ball.onClose = { [weak self] in self?.close() }
         Skydive.live = self
@@ -707,8 +732,8 @@ final class Skydive {
         while mine == turn && Date() < end { lock.wait(until: end) }
         if mine != turn { throw Stopped() }
     }
-    private func ask(_ mine: Int, _ text: String, _ yes: String = "Yes", _ no: String = "No") throws -> Bool {
-        try onMain(mine) { answer = nil; ball.question(text, yes, no) }
+    private func ask(_ mine: Int, _ text: String, _ yes: String = "Yes", _ no: String = "No", all: Bool = false) throws -> Bool {
+        try onMain(mine) { answer = nil; ball.question(text, yes, no, all: all) }
         try wait(mine) { answer != nil }
         return answer == true
     }
@@ -744,8 +769,8 @@ final class Skydive {
     private func open(_ mine: Int, _ name: String, _ apps: [String: URL], _ agreed: inout Set<String>) throws -> (SkyHands?, String) {
         guard let (real, url) = apps.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame }), let bundle = Bundle(url: url)?.bundleIdentifier,
               SkyRules.allowed(bundle) else { return (nil, "There is no app called that here, or Skydive is not allowed to use it. Use a name from the list.") }
-        if !agreed.contains(bundle) {
-            guard try ask(mine, "Can I use \(real) for this?") else { return (nil, "The person said no to using \(real). Do not ask for it again.") }
+        if !SkyRules.allApps && !agreed.contains(bundle) {
+            guard try ask(mine, "Can I use \(real) for this?\n\n“Yes to all apps” means I won’t ask about apps again. Password apps, Terminal and System Settings stay off limits.", all: true) else { return (nil, "The person said no to using \(real). Do not ask for it again.") }
             agreed.insert(bundle)
         }
         try onMain(mine) { ball.busy("Opening \(real)…") }
