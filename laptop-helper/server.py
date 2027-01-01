@@ -42,7 +42,8 @@ HAS_PAGE = os.path.isfile(os.path.join(ROOT, 'index.html'))
 JOBS = os.path.join(KEPT, 'jobs')
 MOST = 400000          # the longest request it will pass on, in letters
 PICK_UP = 20           # how long Hig Code has to take a job, in seconds
-one_at_a_time = threading.Lock()
+# Chats can work side by side, up to this many at once. More wait their turn.
+a_few_at_a_time = threading.Semaphore(3)
 
 def hig_code():
     """Where Hig Code Terminal is, or ''. """
@@ -98,7 +99,7 @@ def send_to_hig(kind, text, title):
 
 
 def do_work(kind, text, title):
-    with one_at_a_time:
+    with a_few_at_a_time:
         done = send_to_hig(kind, text, title) if kind != 'chat' else None
         return done if done is not None else job.ask(kind, text)
 

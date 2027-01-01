@@ -803,6 +803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ready = false
     private var jobs: [String] = []
     private weak var jobWindow: TerminalWindow?
+    private var jobGiven = Date.distantPast
 
     // Laptop Agent's helper hands over a job by opening its ticket file
     // with this app. Only a ticket in the helper's own folder counts, and
@@ -822,8 +823,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let program = Bundle.main.url(forResource: "job", withExtension: "py")?.path else { return }
         for folder in jobs {
             let command = "clear; /usr/bin/python3 \(quoted(program)) \(quoted(folder))\r"
-            // The same window is used again when its last job is finished.
-            if let open = jobWindow, open.idle {
+            // The same window is used again when its last job is finished. One
+            // that was handed a job just now may not look busy yet.
+            let justGiven = Date().timeIntervalSince(jobGiven) < 3
+            jobGiven = Date()
+            if let open = jobWindow, open.idle, !justGiven {
                 open.typeIn(command)
                 open.window.orderFrontRegardless()
             } else {

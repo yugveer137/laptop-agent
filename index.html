@@ -270,6 +270,9 @@
     padding: 12px 14px;
   }
   .chat-item:hover { border-color: var(--muted); }
+  .chat-state { display: flex; gap: 6px; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .chat-state[hidden] { display: none; }
+  .chat-state.new { color: var(--accent); font-weight: 600; }
 
   .chat-row {
     display: flex;
@@ -369,13 +372,10 @@
              overflow-x: auto; white-space: pre; }
   .msg a { color: inherit; }
   .msg .by { margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .msg.pending { color: var(--muted); }
-  @media (prefers-reduced-motion: no-preference) {
-    .msg.pending { animation: pulse 1.2s ease-in-out infinite; }
-  }
-  @keyframes pulse {
-    50% { opacity: .45; }
-  }
+  .msg.pending { color: var(--muted); display: flex; gap: 8px; }
+  /* The moving star that shows something is being worked on. */
+  .spark { order: -1; flex: none; width: 1.1em; text-align: center; color: var(--accent); }
+  .msg:not(.pending) > .spark { display: none; }
   .msg.user {
     align-self: flex-end;
     background: var(--accent);
@@ -793,7 +793,6 @@
   var activeChat = null;
   var confirmingId = null;
   var renamingId = null;
-  var searching = false;
   var emailInput = document.getElementById('email');
   var emailError = document.getElementById('email-error');
   var codeInput = document.getElementById('code');
@@ -805,6 +804,7 @@
       screens[key].hidden = key !== name;
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
+    if (name === 'chats') showJobs();
     var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
@@ -862,8 +862,107 @@
     return false;
   }
 
+  // ---- Answers being worked on ----
+  // Each chat works by itself: leaving a chat does not stop its answer, and
+  // other chats can be used meanwhile. A job belongs to one chat of one
+  // account, and its "Thinking…" bubble is put back when the chat is opened.
+  var jobs = {};
+  var STAR = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
+  var stillStar = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var starTimer = null, starStep = 0;
+  function jobKey(chat) { return currentEmail + '/' + chat.id; }
+  function jobOf(chat) { return chat ? jobs[jobKey(chat)] : undefined; }
+  function makeStar() {
+    var star = document.createElement('span');
+    star.className = 'spark';
+    star.setAttribute('aria-hidden', 'true');
+    star.textContent = stillStar ? '✻' : STAR[starStep % STAR.length];
+    return star;
+  }
+  function startJob(chat, text) {
+    var bubble = renderMessage({ role: 'agent', text: text });
+    bubble.classList.add('pending');
+    bubble.appendChild(makeStar());
+    var job = { key: jobKey(chat), owner: currentEmail, id: chat.id, began: Date.now(), bubble: bubble };
+    jobs[job.key] = job;
+    chatSend.disabled = true;
+    if (!starTimer) starTimer = setInterval(showJobs, 130);
+    return job;
+  }
+  function endJob(job, reply) {
+    // A chat that was deleted meanwhile has no use for its answer.
+    if (jobs[job.key] !== job) return;
+    delete jobs[job.key];
+    if (job.bubble.parentNode) job.bubble.parentNode.removeChild(job.bubble);
+    function same(chat) { return chat.id === job.id; }
+    var chat = job.owner === currentEmail ? chats.filter(same)[0] : null;
+    if (chat) {
+      var looking = activeChat === chat && !screens.chat.hidden;
+      if (!looking) chat.unread = true;
+      addMessage(chat, reply);
+      if (looking) {
+        chatSend.disabled = false;
+        renderMessage(reply, true);
+        chatInput.focus();
+      }
+    } else {
+      // Logged out meanwhile: the answer waits in that account's saved chats.
+      try {
+        var key = 'laptopAgent.chats.' + job.owner;
+        var saved = JSON.parse(localStorage.getItem(key) || '[]');
+        var kept = saved.filter(same)[0];
+        if (kept) {
+          kept.messages = (kept.messages || []).concat(reply).slice(-MAX_MESSAGES);
+          kept.unread = true;
+          localStorage.setItem(key, JSON.stringify(saved));
+        }
+      } catch (e) {}
+    }
+    showJobs();
+  }
+  // What a job is doing, in a few words, for the chats page.
+  function jobText(job) {
+    var said = job.bubble.classList.contains('pending') ? job.bubble.firstChild.textContent : 'Answering…';
+    var doing = said.split('…')[0].split('. ').pop();
+    var seconds = Math.round((Date.now() - job.began) / 1000);
+    return shorten(doing, 44).replace(/…$/, '') + '… ' + (seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's');
+  }
+  // Moves the stars and keeps the chats page up to date. It only touches
+  // the small line under each name, so a rename being typed is left alone.
+  function showJobs() {
+    starStep++;
+    var busy = Object.keys(jobs).length > 0;
+    if (!busy && starTimer) { clearInterval(starTimer); starTimer = null; }
+    if (!stillStar) {
+      document.querySelectorAll('.spark').forEach(function (star) { star.textContent = STAR[starStep % STAR.length]; });
+    }
+    if (screens.chats.hidden) return;
+    chatList.querySelectorAll('.chat-state').forEach(function (line) {
+      var chat = chats.filter(function (one) { return String(one.id) === line.getAttribute('data-chat'); })[0];
+      var job = jobOf(chat), unread = !!(chat && chat.unread);
+      line.hidden = !job && !unread;
+      line.className = 'chat-state' + (!job && unread ? ' new' : '');
+      if (!job) { line.textContent = unread ? 'New answer' : ''; return; }
+      if (!line.querySelector('.spark')) {
+        line.textContent = '';
+        line.appendChild(makeStar());
+        line.appendChild(document.createElement('span'));
+      }
+      var words = jobText(job);
+      if (line.lastChild.textContent !== words) line.lastChild.textContent = words;
+    });
+  }
+  // Closing or leaving the page does stop the work, so the browser asks first.
+  window.addEventListener('beforeunload', function (event) {
+    if (Object.keys(jobs).length) { event.preventDefault(); event.returnValue = ''; }
+  });
+
   function openChat(chat) {
     activeChat = chat;
+    if (chat.unread) {
+      delete chat.unread;
+      saveChats();
+    }
     if (confirmingId !== null || renamingId !== null) {
       confirmingId = null;
       renamingId = null;
@@ -872,6 +971,9 @@
     document.getElementById('chat-title').textContent = chat.name;
     messagesBox.textContent = '';
     (chat.messages || []).forEach(renderMessage);
+    var job = jobOf(chat);
+    if (job) messagesBox.appendChild(job.bubble);
+    chatSend.disabled = !!job;
     chatInput.value = '';
     show('chat');
     messagesBox.scrollTop = messagesBox.scrollHeight;
@@ -3831,7 +3933,7 @@
   function claudeChat(messages, query, pending) {
     var began = Date.now();
     function tick() {
-      if (pending.parentNode) pending.firstChild.textContent = 'Thinking… ' + Math.round((Date.now() - began) / 1000) + ' seconds so far.';
+      pending.firstChild.textContent = 'Thinking… ' + Math.round((Date.now() - began) / 1000) + ' seconds so far.';
     }
     tick();
     var timer = setInterval(tick, 1000);
@@ -3866,14 +3968,13 @@
       (last ? 'Changing your game' : 'Building your ' + name);
     var title = last ? 'Change the game: ' + query : 'Make a game: ' + (real ? 'something like ' + real : higName(fresh));
     function tick() {
-      if (!pending.parentNode) return;
       pending.firstChild.textContent = doing + '… ' + Math.round((Date.now() - began) / 1000) +
         ' seconds so far. This one takes a minute or two.';
     }
     tick();
     var timer = setInterval(tick, 1000);
     var old = last ? (lastGame([last]) || '') : '';
-    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh + (lucky ? '\n\nThey want a surprise. Pick an unusual, fun idea of your own.' : '') + (real ? '\n\n' + real + ' is someone else\'s game. Make an original game for someone who likes that kind of game, with its own name, look, characters, levels and twist.' : ''), title)
+    var ask = !last ? claudeAsk('make', 'Make this game: ' + fresh + '\n\nTheir own words, with every detail they want: ' + query.slice(0, 1500) + (lucky ? '\n\nThey want a surprise. Pick an unusual, fun idea of your own.' : '') + (real ? '\n\n' + real + ' is someone else\'s game. Make an original game for someone who likes that kind of game, with its own name, look, characters, levels and twist.' : ''), title)
       : old ? claudeAsk('edit', 'The game:\n' + old + '\n\nThe change to make: ' + query, title)
       : claudeAsk('make', 'Make this game: a ' + gameName(last.game) + ' game. It must also have this: ' + query, title);
     return ask.then(function (said) {
@@ -4779,7 +4880,7 @@
     var query = chatInput.value.trim();
     var chat = activeChat;
     var picture = pictures.chat;
-    if ((!query && !picture) || !chat || searching) return;
+    if ((!query && !picture) || !chat || jobOf(chat)) return;
     if (!query) query = 'What is in this picture?';
 
     var question = { role: 'user', text: query };
@@ -4793,33 +4894,27 @@
     // picture, an AI looks at the picture first.
     var lesson = lessonAsked(query);
     if (lesson) {
-      var learn = function (problem, saved) {
-        var learned = problem ? { role: 'agent', text: problem }
+      var learned = function (problem, saved) {
+        return problem ? { role: 'agent', text: problem }
           : { role: 'agent', text: 'Got it. I will remember this:', detail: saved };
-        addMessage(chat, learned);
-        if (activeChat === chat) renderMessage(learned, true);
       };
-      if (!picture) { learn(addLesson(lesson), lesson); return; }
-      searching = true;
-      chatSend.disabled = true;
-      var looking = renderMessage({ role: 'agent', text: 'Looking at the picture…' });
-      looking.classList.add('pending');
+      if (!picture) {
+        var noted = learned(addLesson(lesson), lesson);
+        addMessage(chat, noted);
+        renderMessage(noted, true);
+        return;
+      }
+      var looking = startJob(chat, 'Looking at the picture…');
       pictureLesson(lesson, picture.big).then(function (made) {
-        searching = false;
-        chatSend.disabled = false;
-        if (looking.parentNode) looking.parentNode.removeChild(looking);
-        learn(made.problem || addLesson(made.lesson), made.lesson);
+        endJob(looking, learned(made.problem || addLesson(made.lesson), made.lesson));
       });
       return;
     }
 
-    searching = true;
-    chatSend.disabled = true;
-
     // The reply comes in steps: "Thinking…", then "Searching for …",
     // then the answer. Only the key words of the message are searched.
-    var pending = renderMessage({ role: 'agent', text: 'Thinking…' });
-    pending.classList.add('pending');
+    var job = startJob(chat, 'Thinking…');
+    var pending = job.bubble;
     var chatReply = smallTalk(query);
     var greeted = !!chatReply;
     var shop = chatReply ? null : storeRequest(query);
@@ -4940,9 +5035,7 @@
           var letters = 0;
           function count(piece) {
             letters += piece.length;
-            if (pending.parentNode === messagesBox) {
               pending.firstChild.textContent = 'Changing your game on this laptop… ' + letters + ' letters so far. This takes a few minutes.';
-            }
           }
           var failed = { role: 'agent', text: "I couldn't change the game that time. Ask again and I will have another go." };
           pending.firstChild.textContent = 'Changing your game on this laptop. This takes a few minutes…';
@@ -5017,10 +5110,9 @@
             function onPiece(piece) {
               clearTimeout(slow);
               written += piece;
-              if (pending.parentNode !== messagesBox) return;
               pending.classList.remove('pending');
               pending.firstChild.textContent = written;
-              messagesBox.scrollTop = messagesBox.scrollHeight;
+              if (pending.parentNode === messagesBox) messagesBox.scrollTop = messagesBox.scrollHeight;
             }
             return localAnswer(chat.messages, model, picture && picture.big, looked, about, onPiece).then(function (said) {
               clearTimeout(slow);
@@ -5044,10 +5136,8 @@
           return gameFacts(makerSpec(game.wanted).subject).then(function (facts) {
           return localWrite(game.wanted, coder, function (piece) {
             letters += piece.length;
-            if (pending.parentNode === messagesBox) {
               pending.firstChild.textContent = 'Writing your ' + name + ' on this laptop… ' + letters +
                 ' letters so far. This takes a few minutes.';
-            }
           }, facts ? 'Make this game: ' + game.wanted + '\nBase it on these facts from the web: ' + facts.text.slice(0, 500) : undefined); }).then(function (made) {
             if (!made.code) return builtIn();
             return { role: 'agent', text: "Here's your " + name + ', written by the AI on this laptop.',
@@ -5134,14 +5224,7 @@
     }).catch(function () {
       return { role: 'agent', text: 'Something went wrong with that search. Please try again.' };
     }).then(function (reply) {
-      searching = false;
-      chatSend.disabled = false;
-      addMessage(chat, reply);
-      if (activeChat === chat && pending.parentNode === messagesBox) {
-        messagesBox.removeChild(pending);
-        renderMessage(reply, true);
-        chatInput.focus();
-      }
+      endJob(job, reply);
     });
   });
 
@@ -5166,6 +5249,7 @@
         question.textContent = 'Delete ' + chat.name + '?';
         item.appendChild(question);
         item.appendChild(makeButton('chat-danger', 'Delete', function () {
+          delete jobs[jobKey(chat)];
           chats = chats.filter(function (other) { return other !== chat; });
           confirmingId = null;
           saveChats();
@@ -5214,7 +5298,13 @@
         item.appendChild(form);
         focusAfter = nameInput;
       } else {
-        item.appendChild(makeButton('chat-item', chat.name, function () { openChat(chat); }));
+        var open = makeButton('chat-item', chat.name, function () { openChat(chat); });
+        var state = document.createElement('span');
+        state.className = 'chat-state';
+        state.setAttribute('data-chat', chat.id);
+        state.hidden = true;
+        open.appendChild(state);
+        item.appendChild(open);
         var rename = makeButton('chat-delete chat-plain', 'Rename', function () {
           renamingId = chat.id;
           confirmingId = null;
@@ -5233,6 +5323,7 @@
       chatList.appendChild(item);
     });
     chatEmpty.hidden = chats.length > 0;
+    showJobs();
     if (focusAfter) {
       focusAfter.focus();
       if (focusAfter.select) focusAfter.select();
