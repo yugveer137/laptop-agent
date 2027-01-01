@@ -41,6 +41,7 @@
   <button id="agent" type="button">Laptop Agent</button>
   <button id="code" type="button">Code</button>
   <button id="clear" type="button">Clear</button>
+  <button id="update" type="button">Update</button>
   <button class="go" id="setup" type="button" hidden>Set up</button>
   <span id="note">Plain terminal</span>
 </div>
@@ -96,6 +97,12 @@
     },
     // Shown while this Mac can't take games from Laptop Agent yet.
     setUp: function (needed) { document.getElementById('setup').hidden = !needed; },
+    // Lit up while there is a newer Hig Code to get.
+    update: function (ready) {
+      var button = document.getElementById('update');
+      button.textContent = ready ? 'Update ready' : 'Update';
+      button.className = ready ? 'go' : '';
+    },
     // A picture that was added or taken: shown as a picture, with a button
     // that hands it to Claude and one that takes it off the strip.
     picture: function (id, packed) {
@@ -141,6 +148,7 @@
   document.getElementById('camera').addEventListener('click', function () { post({ type: 'camera' }); });
   document.getElementById('code').addEventListener('click', function () { post({ type: 'code' }); });
   document.getElementById('agent').addEventListener('click', function () { post({ type: 'agent' }); });
+  document.getElementById('update').addEventListener('click', function () { post({ type: 'update' }); });
   document.getElementById('setup').addEventListener('click', function () { post({ type: 'setUp' }); });
   document.getElementById('clear').addEventListener('click', function () {
     term.clear();

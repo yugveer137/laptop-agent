@@ -46,6 +46,24 @@ if [ "$1" = "remove" ]; then
   exit 0
 fi
 
+# Hig Code runs this each time it opens. If Hig Code was updated, the helper it
+# set up before is swapped for the newer one. A Mac that runs the helper from
+# the project's folder, or that is making a game right now, is left alone.
+if [ "$1" = "refresh" ]; then
+  APP="$KEPT/helper/app"
+  [ "$(plutil -extract ProgramArguments.1 raw "$PLIST" 2>/dev/null)" = "$APP/server.py" ] || exit 0
+  [ -z "$(find "$KEPT/jobs" -mindepth 1 -maxdepth 1 -mmin -15 2>/dev/null)" ] || exit 0
+  for file in server.py job.py frame.html; do
+    [ ! -f "$HERE/$file" ] || cmp -s "$HERE/$file" "$APP/$file" || newer=yes
+  done
+  [ -n "$newer" ] || exit 0
+  for file in server.py job.py frame.html; do
+    [ ! -f "$HERE/$file" ] || cp "$HERE/$file" "$APP/$file" || exit 1
+  done
+  launchctl kickstart -k "gui/$(id -u)/$NAME"
+  exit
+fi
+
 echo "Setting up Laptop Agent on this Mac"
 echo
 echo "1. Looking for an AI on this Mac..."

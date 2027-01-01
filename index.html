@@ -164,6 +164,9 @@
   }
   .link:hover { color: var(--text); }
   a.link { width: fit-content; text-decoration: none; }
+  .link[hidden] { display: none; }
+  .link.ready { background: var(--accent); color: var(--accent-text); font-weight: 600; border-radius: 10px; padding: 8px 16px; }
+  .link.ready:hover { background: var(--accent-hover); color: var(--accent-text); }
   .move-note {
     margin: 6px 0 0;
     font-size: 14px;
@@ -656,6 +659,8 @@
     <button class="link" id="use-laptop" type="button" hidden>Use the AI on this laptop</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
+    <button class="link" id="update" type="button">Update</button>
+    <p class="move-note" id="update-note" role="status" hidden></p>
     <a class="link get-hig" href="download/">Download Hig Code</a>
     <button class="link" id="logout" type="button">Log out</button>
   </section>
@@ -805,7 +810,7 @@
       screens[key].hidden = key !== name;
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
-    if (name === 'chats') { showJobs(); lookAgain(); }
+    if (name === 'chats') { showJobs(); lookAgain(); lookForUpdate(); }
     var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
@@ -953,6 +958,66 @@
       if (line.lastChild.textContent !== words) line.lastChild.textContent = words;
     });
   }
+  // ---- Update ----
+  // The website says when its page was last changed, and the browser knows
+  // that time for the page that is open. A later time is a newer version.
+  // Nothing has to be numbered by hand, and it works for the laptop's copy too.
+  var updateButton = document.getElementById('update');
+  var updateNote = document.getElementById('update-note');
+  var UPDATED = 'laptopAgent.updated';
+  var pageAt = Date.parse(document.lastModified) || Infinity;
+  var lookedAt = 0;
+  function askPage(method, cache) {
+    return fetch(location.href.split('#')[0], { method: method, cache: cache }).then(function (response) {
+      if (!response.ok) throw new Error('no page');
+      return (method === 'GET' ? response.text() : Promise.resolve()).then(function () {
+        return Date.parse(response.headers.get('Last-Modified') || '') > pageAt + 999;
+      });
+    });
+  }
+  function showUpdate(ready) {
+    updateButton.textContent = ready ? 'Update ready' : 'Update';
+    updateButton.classList.toggle('ready', ready);
+  }
+  function sayUpdate(text) {
+    updateNote.textContent = text;
+    updateNote.hidden = !text;
+  }
+  // A quiet look, at most once in five minutes.
+  function lookForUpdate() {
+    if (!/^https?:$/.test(location.protocol) || Date.now() - lookedAt < 300000) return;
+    lookedAt = Date.now();
+    askPage('HEAD', 'no-store').then(function (ready) {
+      if (ready) sayUpdate('');
+      showUpdate(ready);
+    }, function () {});
+  }
+  setInterval(function () { if (!screens.chats.hidden && !document.hidden) lookForUpdate(); }, 60000);
+  updateButton.addEventListener('click', function () {
+    if (Object.keys(jobs).length) {
+      sayUpdate('A chat is still working. Press Update when it is done, so its answer is not lost.');
+      return;
+    }
+    updateButton.disabled = true;
+    sayUpdate('Looking for a newer version…');
+    // The whole page is fetched, so the browser has the new one to open.
+    askPage('GET', 'reload').then(function (newer) {
+      updateButton.disabled = false;
+      showUpdate(newer);
+      if (!newer) { sayUpdate('You have the newest Laptop Agent.'); return; }
+      if (Object.keys(jobs).length) { sayUpdate('A chat is still working. Press Update when it is done.'); return; }
+      try { sessionStorage.setItem(UPDATED, 'yes'); } catch (e) {}
+      location.reload();
+    }, function () {
+      updateButton.disabled = false;
+      sayUpdate('Could not look for updates. Check the internet and try again.');
+    });
+  });
+  try {
+    if (sessionStorage.getItem(UPDATED)) sayUpdate('Updated. You have the newest Laptop Agent.');
+    sessionStorage.removeItem(UPDATED);
+  } catch (e) {}
+
   // Closing or leaving the page does stop the work, so the browser asks first.
   window.addEventListener('beforeunload', function (event) {
     if (Object.keys(jobs).length) { event.preventDefault(); event.returnValue = ''; }

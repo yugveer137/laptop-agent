@@ -34,7 +34,11 @@ done
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONS"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+# The version is the time it was built, so a later build is always the newer
+# one. The Update button compares it with ../download/version.json.
+VERSION="$(date -u +%Y%m%d%H%M%S)"
+SHORT="$(date -u +%Y.%-m.%-d)"
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -45,8 +49,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>HigCode</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
@@ -67,3 +71,9 @@ mkdir -p ../download
 rm -f "$ZIP"
 ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
 echo "Packed $ZIP"
+
+# What the Update button in an older Hig Code reads. The zip and this file
+# belong together: always publish both.
+SUM="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+printf '{"version": %s, "sha256": "%s"}\n' "$VERSION" "$SUM" > ../download/version.json
+echo "Version $VERSION"

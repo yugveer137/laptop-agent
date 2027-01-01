@@ -9,6 +9,7 @@ import Cocoa
 import WebKit
 import AVFoundation
 import UniformTypeIdentifiers
+import CryptoKit
 
 // One shell, joined to the app by a "pseudo terminal": the shell thinks it
 // is talking to a real terminal, and the app reads and writes the other end.
@@ -242,12 +243,16 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     private var claudeOn = false
     private var offersSetUp = false
     var onSetUp: (() -> Void)?
+    private var showsUpdate = false
+    var updateReady: (() -> Bool)?
+    var onUpdate: (() -> Void)?
     // Pictures shown in the strip at the top of the window, by number.
     private var pictures: [Int: URL] = [:]
     private var nextPicture = 1
     // A command to run as soon as the shell is up, for a job from Laptop Agent.
     private var firstCommand: String?
     var idle: Bool { shell.running && shell.foreground() == nil }
+    var busy: Bool { shell.running && shell.foreground() != nil }
 
     init(page: String, command: String? = nil) {
         firstCommand = command
@@ -282,7 +287,21 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         watcher = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
             self?.checkClaude()
             self?.checkSetUp()
+            self?.checkUpdate()
         }
+    }
+
+    // The Update button lights up when there is a newer Hig Code.
+    private func checkUpdate() {
+        let ready = updateReady?() ?? false
+        if ready == showsUpdate { return }
+        web.evaluateJavaScript("window.hig ? (hig.update(\(ready)), true) : false") { [weak self] done, _ in
+            if done as? Bool == true { self?.showsUpdate = ready }
+        }
+    }
+    // Words in the corner of the bar. Only ever given this file's own words.
+    func note(_ text: String) {
+        web.evaluateJavaScript("window.hig && hig.note('\(text)')", completionHandler: nil)
     }
 
     // "Set up" is on the bar only while this Mac still needs it.
@@ -354,6 +373,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             onOpenAgent?()
         case "setUp":
             onSetUp?()
+        case "update":
+            onUpdate?()
         case "code":
             onOpenCode?()
         default:
@@ -794,6 +815,118 @@ final class CameraWindow: NSObject, NSWindowDelegate, AVCapturePhotoCaptureDeleg
     }
 }
 
+// Gets a newer Hig Code from the same place as the download page, and puts it
+// where this one is. Nothing is changed until the new one has arrived whole
+// and has been checked.
+final class Updater {
+    static let place = URL(string: "https://yugveer137.github.io/laptop-agent/download/")!
+    static let own = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+    struct Latest { let version: Int, sum: String }
+    struct Fault: Error { let words: String }
+    // The newer version, once one has been seen.
+    private(set) var newer: Latest?
+    private let session: URLSession = {
+        let rules = URLSessionConfiguration.ephemeral
+        rules.requestCachePolicy = .reloadIgnoringLocalCacheData
+        rules.timeoutIntervalForRequest = 20
+        return URLSession(configuration: rules)
+    }()
+
+    private func get(_ name: String, _ query: String, done: @escaping (Data?) -> Void) {
+        var parts = URLComponents(url: Updater.place.appendingPathComponent(name), resolvingAgainstBaseURL: false)!
+        parts.query = query
+        session.dataTask(with: parts.url!) { data, answer, _ in
+            let good = (answer as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async { done(good ? data : nil) }
+        }.resume()
+    }
+
+    // Settles with false when the web could not be asked.
+    func look(done: @escaping (Bool) -> Void) {
+        get("version.json", "t=\(Int(Date().timeIntervalSince1970))") { [weak self] data in
+            guard let data = data, let said = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let version = said["version"] as? Int, let sum = said["sha256"] as? String else { done(false); return }
+            self?.newer = version > Updater.own ? Latest(version: version, sum: sum) : nil
+            done(true)
+        }
+    }
+
+    // Fetches the newer version and swaps it in. stillFine is asked at the
+    // last moment, since a game may have started during the download.
+    func install(_ latest: Latest, stillFine: @escaping () -> Bool, done: @escaping (Fault?) -> Void) {
+        let app = Bundle.main.bundleURL, files = FileManager.default
+        if app.path.contains("/AppTranslocation/") {
+            done(Fault(words: "Quit Hig Code, drag it into your Applications folder, open it from there, and press Update again."))
+            return
+        }
+        guard files.isWritableFile(atPath: app.path), files.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
+            done(Fault(words: "This Mac doesn't let you change the folder Hig Code is in. Move Hig Code to a folder of your own, or ask the owner of this Mac."))
+            return
+        }
+        get("Hig-Code-Terminal.zip", "v=\(latest.version)") { data in
+            guard let data = data else {
+                done(Fault(words: "The new version couldn't be downloaded. Check the internet and try again."))
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                var room: URL?
+                func end(_ fault: Fault?) {
+                    if let room = room { try? files.removeItem(at: room) }
+                    DispatchQueue.main.async { done(fault) }
+                }
+                do {
+                    let sum = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                    guard sum == latest.sum.lowercased() else {
+                        throw Fault(words: "The download didn't arrive whole. A new version may be on its way right now. Try again in 10 minutes.")
+                    }
+                    let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
+                    room = folder
+                    let zip = folder.appendingPathComponent("new.zip"), out = folder.appendingPathComponent("new")
+                    try data.write(to: zip)
+                    let fresh = out.appendingPathComponent("Hig Code Terminal.app")
+                    guard Updater.run("/usr/bin/ditto", ["-x", "-k", zip.path, out.path]),
+                          Updater.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", fresh.path]),
+                          let about = NSDictionary(contentsOf: fresh.appendingPathComponent("Contents/Info.plist")),
+                          about["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
+                          about["CFBundleVersion"] as? String == String(latest.version) else {
+                        throw Fault(words: "The new version didn't pass its check, so it was not put in. Your Hig Code is unchanged.")
+                    }
+                    guard DispatchQueue.main.sync(execute: stillFine) else {
+                        throw Fault(words: "Laptop Agent started making a game here. Press Update again when it is done.")
+                    }
+                    _ = try files.replaceItemAt(app, withItemAt: fresh, options: .usingNewMetadataOnly)
+                    end(nil)
+                } catch let fault as Fault {
+                    end(fault)
+                } catch {
+                    end(Fault(words: "Your Mac stopped the new version from being put in. If it asks about Hig Code changing apps, allow it and press Update again."))
+                }
+            }
+        }
+    }
+
+    private static func run(_ program: String, _ words: [String]) -> Bool {
+        let one = Process()
+        one.executableURL = URL(fileURLWithPath: program)
+        one.arguments = words
+        one.standardOutput = FileHandle.nullDevice
+        one.standardError = FileHandle.nullDevice
+        guard (try? one.run()) != nil else { return false }
+        one.waitUntilExit()
+        return one.terminationStatus == 0
+    }
+
+    // Opens Hig Code again as soon as this one has quit.
+    static func openAgain() {
+        let one = Process()
+        one.executableURL = URL(fileURLWithPath: "/bin/sh")
+        one.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh",
+                         String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        try? one.run()
+        NSApp.terminate(nil)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [TerminalWindow] = []
     private var agent: AgentWindow?
@@ -804,6 +937,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var jobs: [String] = []
     private weak var jobWindow: TerminalWindow?
     private var jobGiven = Date.distantPast
+    private let updater = Updater()
+    private var updating = false
+    private var making: Bool { jobWindow?.busy == true || Date().timeIntervalSince(jobGiven) < 3 }
 
     // Laptop Agent's helper hands over a job by opening its ticket file
     // with this app. Only a ticket in the helper's own folder counts, and
@@ -848,14 +984,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         buildMenu()
         ready = true
+        // Looks for a newer version now and every hour it stays open.
+        updater.look { _ in }
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.updater.look { _ in } }
+        refreshHelper()
         // Opened for a job: just the job's window, and the browser stays in use.
         if !jobs.isEmpty { startJobs(); return }
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if UserDefaults.standard.integer(forKey: "updatedTo") == Updater.own {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.noteAll("Updated. You have the newest Hig Code.")
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: "updatedTo")
         // The first time on a new Mac it offers the set-up by itself. After a
         // "Not now" it waits for the Set up button.
         if !Helper.isSetUp && !UserDefaults.standard.bool(forKey: "setUpOffered") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setUp(nil) }
+        }
+    }
+
+    // After an update the helper on this Mac may be older than the one in
+    // here. install.sh looks, and swaps it if so. No questions are needed.
+    private func refreshHelper() {
+        guard Helper.isSetUp, let program = Bundle.main.url(forResource: "install", withExtension: "sh")?.path else { return }
+        let one = Process()
+        one.executableURL = URL(fileURLWithPath: "/bin/bash")
+        one.arguments = [program, "refresh"]
+        one.standardOutput = FileHandle.nullDevice
+        one.standardError = FileHandle.nullDevice
+        try? one.run()
+    }
+
+    private func noteAll(_ text: String) { windows.forEach { $0.note(text) } }
+    private func tell(_ title: String, _ text: String) {
+        let box = NSAlert()
+        box.messageText = title
+        box.informativeText = text
+        box.runModal()
+    }
+
+    // The Update button: looks, and if there is a newer Hig Code, gets it,
+    // puts it in and opens it again.
+    @objc func update(_ sender: Any?) {
+        if updating { return }
+        updating = true
+        noteAll("Looking for a newer Hig Code…")
+        updater.look { [weak self] reached in
+            guard let self = self else { return }
+            guard reached else {
+                self.updating = false
+                self.noteAll("Could not look for updates. Check the internet.")
+                return
+            }
+            guard let latest = self.updater.newer else {
+                self.updating = false
+                self.noteAll("You have the newest Hig Code.")
+                return
+            }
+            self.putIn(latest)
+        }
+    }
+    private func putIn(_ latest: Updater.Latest) {
+        func stop(_ note: String) { updating = false; noteAll(note) }
+        if making {
+            stop("Update ready")
+            tell("A game is being made right now", "Press Update again when it is done.")
+            return
+        }
+        if windows.contains(where: { $0.busy }) || agent != nil || code != nil {
+            let box = NSAlert()
+            box.messageText = "Update Hig Code now?"
+            box.informativeText = "Hig Code closes and opens again. Anything still running in its windows stops, like Claude or an answer Laptop Agent is working on in here."
+            box.addButton(withTitle: "Update")
+            box.addButton(withTitle: "Not now")
+            guard box.runModal() == .alertFirstButtonReturn else { stop("Update ready"); return }
+        }
+        noteAll("Getting the new Hig Code…")
+        updater.install(latest, stillFine: { [weak self] in self?.making == false }) { [weak self] fault in
+            if let fault = fault {
+                stop("Not updated")
+                self?.tell("Hig Code was not updated", fault.words)
+                return
+            }
+            UserDefaults.standard.set(latest.version, forKey: "updatedTo")
+            Updater.openAgain()
         }
     }
 
@@ -906,6 +1120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
         one.onOpenCode = { [weak self] in self?.openCode(nil) }
         one.onSetUp = { [weak self] in self?.setUp(nil) }
+        one.onUpdate = { [weak self] in self?.update(nil) }
+        one.updateReady = { [weak self] in self?.updater.newer != nil }
         one.onOpenCamera = { [weak self] term in self?.openCamera(for: term) }
         if let last = windows.last {
             let origin = last.window.frame.origin
@@ -985,6 +1201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         add("Hig Code", [
             item("About Hig Code", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            item("Update Hig Code…", #selector(update(_:)), "", target: self),
             .separator(),
             item("Hide Hig Code", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
