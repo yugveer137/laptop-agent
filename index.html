@@ -602,6 +602,7 @@
     <h1 tabindex="-1">Laptop Agent</h1>
     <p class="lede">Your own assistant, right on your laptop.</p>
     <button class="primary" id="go-login" type="button">Log in</button>
+    <button class="link" id="bring-chats" type="button" hidden>Bring my login and chats from the web link</button>
   </section>
 
   <!-- 2. Gmail address -->
@@ -743,10 +744,14 @@
   // of this page kept on the laptop, which is the one that can reach that
   // AI. It only does so after "Use the AI on this laptop" was pressed here
   // and the laptop's copy answered, so another laptop never gets sent there.
-  var LAPTOP_HOME = 'http://localhost:8790/', LAPTOP_FLAG = 'laptopAgent.useLaptop';
+  var LAPTOP_HOME = 'http://localhost:8790/', LAPTOP_FLAG = 'laptopAgent.laptopChecked';
   try {
     var inApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.laptopBrain);
     if (location.origin === 'https://yugveer137.github.io' && !inApp) {
+      // An older version remembered the button press itself, even on a
+      // laptop with no helper, and then sent that laptop to an address
+      // that never opens. That old note is thrown away and never trusted.
+      localStorage.removeItem('laptopAgent.useLaptop');
       if (location.hash === '#weblink') {
         localStorage.removeItem(LAPTOP_FLAG);
         history.replaceState(null, '', location.pathname);
@@ -760,9 +765,13 @@
         location.replace(LAPTOP_HOME);
         return;
       }
-    } else if (location.origin === 'http://localhost:8790' && location.hash === '#fromweb') {
+    } else if (location.origin === 'http://localhost:8790' && location.hash.indexOf('#fromweb') === 0) {
       // The web link's button came here to see if this laptop has the
       // helper. It does, so the web link is told, and it comes back.
+      // The login and chats it brought along wait here until then.
+      if (location.hash.length > 9) {
+        try { sessionStorage.setItem('laptopAgent.arriving', location.hash.slice(9)); } catch (e) {}
+      }
       location.replace('https://yugveer137.github.io/laptop-agent/#laptop-ok');
       return;
     }
@@ -1098,10 +1107,10 @@
     if (typeof message.askGemini === 'string' && message.askGemini) {
       bubble.appendChild(askGeminiRow(message.askGemini));
     }
-    if (message.by === 'laptop' || message.by === 'gemini' || message.by === 'claude') {
+    if (message.by === 'laptop' || message.by === 'gemini') {
       var by = document.createElement('p');
       by.className = 'by';
-      by.textContent = message.by === 'laptop' ? 'Answered by the AI on this laptop' : message.by === 'claude' ? 'Built by Claude on this laptop' : 'Answered by Gemini';
+      by.textContent = message.by === 'laptop' ? 'Answered by the AI on this laptop' : 'Answered by Gemini';
       bubble.appendChild(by);
     }
     messagesBox.appendChild(bubble);
@@ -3789,11 +3798,11 @@
   // last: the game in this chat to change, or null. fresh: the new game asked for.
   function claudeGame(last, fresh, query, pending) {
     var began = Date.now();
-    var doing = last ? 'changing your game' : 'building your ' + shorten(fresh, 40) + ' game';
+    var doing = last ? 'Changing your game' : 'Building your ' + shorten(fresh, 40) + ' game';
     function tick() {
       if (!pending.parentNode) return;
-      pending.firstChild.textContent = "I can't do this one by myself, so I sent it to Claude. Claude is " + doing + '… ' +
-        Math.round((Date.now() - began) / 1000) + ' seconds so far. It usually takes a minute or two.';
+      pending.firstChild.textContent = doing + '… ' + Math.round((Date.now() - began) / 1000) +
+        ' seconds so far. This one takes a minute or two.';
     }
     tick();
     var timer = setInterval(tick, 1000);
@@ -3812,15 +3821,15 @@
       }
       if (code && code.length <= MAX_CODE && code !== old) {
         return { role: 'agent', by: 'claude', code: code,
-                 text: last ? 'Done! Claude changed your game.' : "Here's your " + shorten(fresh, 40) + ' game, built by Claude.',
+                 text: last ? 'Done! I changed your game.' : "Here's your " + shorten(fresh, 40) + ' game!',
                  detail: 'Click the game first so the keys work. ' +
                    (last ? 'If something is off, tell me what to fix.' : 'Ask me to add or change anything in it.') };
       }
       return { role: 'agent', notice: true,
                text: said.fault === 'login' ? 'Claude on this laptop is not logged in.'
-                 : said.fault === 'slow' ? 'Claude took too long that time.' : "Claude couldn't do that one this time.",
+                 : said.fault === 'slow' ? 'That took too long this time.' : "I couldn't do that one this time.",
                detail: said.fault === 'login' ? 'Open Hig Code Terminal, type "claude auth login" and follow the steps. Then ask me again.'
-                 : 'Ask again and I will send it to Claude once more.' };
+                 : 'Ask again and I will have another go.' };
     });
   }
   // Settles with the names of the AIs that are ready on this laptop.
@@ -4995,7 +5004,7 @@
         return { role: 'agent', text: "I don't know how to build that one by myself yet.",
                  detail: (racing ? 'Here is what I can add to the racing game right now: ' + listed(TWEAKS.map(function (tweak) { return tweak.name; })) +
                    '. Say "add a few more things" and I will pick some for you. ' : '') +
-                   'For anything else you type, I need a thinking helper. On your Mac, go to the chats page and press "Use the AI on this laptop": then Claude builds what I can\'t. Or turn on the AI brain there.' };
+                   'For anything else you type, I need a thinking helper. On your Mac, go to the chats page and press "Use the AI on this laptop", and then I can build it. Or turn on the AI brain there.' };
       }
       if (game) {
         if (!game.kind) return gameMenuReply(game);
@@ -5430,10 +5439,49 @@
   if (homeBridge) laptopButton.textContent = 'Go back to the web link';
   laptopButton.addEventListener('click', function () {
     if (homeBridge) { location.href = WEB_HOME + '#weblink'; return; }
-    // Nothing is remembered yet. On a laptop without the helper this
-    // address does not open, and the web link keeps working as before.
-    location.href = LAPTOP_HOME + '#fromweb';
+    if (laptopAsked) { takeToLaptop(); return; }
+    // First it looks for the helper, so a laptop without one is not sent
+    // to an address that never opens. Some browsers (Safari) won't let
+    // the web link look, so a second press goes there anyway.
+    laptopButton.disabled = true;
+    moveNote.hidden = false;
+    moveNote.textContent = 'Looking for the AI helper on this laptop…';
+    helperAnswers().then(function (here) {
+      laptopButton.disabled = false;
+      if (here) { takeToLaptop(); return; }
+      laptopAsked = true;
+      moveNote.textContent = "I couldn't find the AI helper on this laptop. It is only on the Mac where it was set up. " +
+        'On any other laptop, Laptop Agent works right here on the web link, so there is nothing to press. ' +
+        'If this is the Mac with the helper, press the button again to go there anyway.';
+    });
   });
+  var laptopAsked = false;
+  // Settles with true when the helper answers on this very laptop.
+  function helperAnswers() {
+    return new Promise(function (done) {
+      var timer = setTimeout(function () { done(false); }, 2500);
+      try {
+        fetch(LAPTOP_HOME + 'claude', { mode: 'no-cors', cache: 'no-store' }).then(
+          function () { clearTimeout(timer); done(true); },
+          function () { clearTimeout(timer); done(false); });
+      } catch (e) { clearTimeout(timer); done(false); }
+    });
+  }
+  // Goes to the laptop's own copy and takes the login and chats along, so
+  // that copy does not start empty. Nothing is remembered yet: on a laptop
+  // without the helper the address does not open, and the web link keeps
+  // working as before.
+  function takeToLaptop() {
+    if (!currentEmail) { location.href = LAPTOP_HOME + '#fromweb'; return; }
+    packParcel({ email: currentEmail, chats: chats, place: savedPlace() }).then(function (packed) {
+      location.href = LAPTOP_HOME + '#fromweb' + (packed.length <= MAX_PACKED ? '=' + packed : '');
+    }, function () { location.href = LAPTOP_HOME + '#fromweb'; });
+  }
+  // The laptop's copy, before anyone is logged in there, offers to fetch
+  // the login and chats from the web link.
+  var bringButton = document.getElementById('bring-chats');
+  bringButton.hidden = !homeBridge;
+  bringButton.addEventListener('click', function () { location.href = WEB_HOME + '#bring'; });
 
   // Turns the account into text that is safe in an address, squeezed
   // smaller first where the browser can do that.
@@ -5570,12 +5618,20 @@
   // The web copy only takes an account after a yes on its own screen, so a
   // link from someone else can't quietly add chats.
   function importIfAsked() {
-    if (!onWeb || location.hash.indexOf('#import=') !== 0) return;
-    var packed = location.hash.slice('#import='.length);
-    // Take the chats off the address straight away, so they don't stay there.
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-    if (location.hash) { try { location.hash = ''; } catch (e) {} }
-    if (packed.length > MAX_PACKED * 2) return;
+    var packed = '';
+    if (onWeb && location.hash.indexOf('#import=') === 0) {
+      packed = location.hash.slice('#import='.length);
+      // Take the chats off the address straight away, so they don't stay there.
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      if (location.hash) { try { location.hash = ''; } catch (e) {} }
+    } else if (homeBridge) {
+      // The laptop's copy: what the web link's button brought along.
+      try {
+        packed = sessionStorage.getItem('laptopAgent.arriving') || '';
+        sessionStorage.removeItem('laptopAgent.arriving');
+      } catch (e) {}
+    }
+    if (!packed || packed.length > MAX_PACKED * 2) return;
     Promise.resolve().then(function () { return unpackParcel(packed); }).then(function (parcel) {
       var email = parcel && typeof parcel.email === 'string' ? parcel.email.trim().toLowerCase() : '';
       if (!GMAIL.test(email) || email.length > 80) return;
@@ -5599,6 +5655,11 @@
 
   // Opening the file copy with "#send" on the end of the address starts the
   // copy to the web link straight away.
+  // The laptop's copy asked the web link for the login and chats.
+  if (onWeb && location.hash === '#bring') {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (currentEmail) takeToLaptop();
+  }
   if (location.hash === '#send') {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     sendAccount();
