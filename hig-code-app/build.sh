@@ -8,7 +8,13 @@ APP="build/Hig Code Terminal.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/HigCode" -framework Cocoa -framework WebKit -framework AVFoundation
+# Built for both kinds of Mac (Apple chip and Intel), from macOS 13 on, so the
+# copy people download from the web link can open on theirs too.
+for chip in arm64 x86_64; do
+  swiftc -O -swift-version 5 -target "$chip-apple-macos13.0" main.swift -o "build/HigCode-$chip" -framework Cocoa -framework WebKit -framework AVFoundation
+done
+lipo -create build/HigCode-arm64 build/HigCode-x86_64 -output "$APP/Contents/MacOS/HigCode"
+rm -f build/HigCode-arm64 build/HigCode-x86_64
 cp term.html "$APP/Contents/Resources/term.html"
 # The program that does a job sent by Laptop Agent.
 cp ../laptop-helper/job.py "$APP/Contents/Resources/job.py"
@@ -47,6 +53,14 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Signed for this Mac only, so macOS will open it.
+# A plain signature, not one from a paid Apple developer account. This Mac
+# opens it as it is; a Mac that downloads it asks its owner first.
 codesign --force --sign - "$APP" >/dev/null 2>&1
 echo "Built $APP"
+
+# The file the download page (../download/) gives out.
+ZIP="../download/Hig-Code-Terminal.zip"
+mkdir -p ../download
+rm -f "$ZIP"
+ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
+echo "Packed $ZIP"

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Hig Code</title>
+<link rel="icon" href="../hig-code/icon-180.png">
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --text: #1d1c1a; --muted: #6b6862; --line: #dedad2;
+    --accent: #1f6f5c; --accent-text: #ffffff; --accent-hover: #185a4a; --note-bg: #eef5f2;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 12px 32px rgba(0, 0, 0, .07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f211e; --text: #f0eee9; --muted: #a09d96; --line: #363834;
+      --accent: #4fb89d; --accent-text: #0d1f1a; --accent-hover: #68c9af; --note-bg: #1a2a25;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px 16px;
+    display: grid; place-items: center;
+    background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .card {
+    width: 100%; max-width: 440px; padding: 36px 28px 28px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
+  }
+  .top { text-align: center; }
+  .top img { width: 84px; height: 84px; border-radius: 19px; }
+  h1 { margin: 16px 0 6px; font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 24px; color: var(--muted); text-wrap: pretty; }
+  .get {
+    display: block; padding: 14px 18px; border-radius: 10px;
+    background: var(--accent); color: var(--accent-text);
+    font-size: 18px; font-weight: 600; text-align: center; text-decoration: none;
+  }
+  .get:hover { background: var(--accent-hover); }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .small { margin: 10px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+  .started { margin: 14px 0 0; padding: 10px 14px; border-radius: 10px; background: var(--note-bg); font-size: 15px; }
+  h2 { margin: 28px 0 8px; font-size: 17px; }
+  ol { margin: 0; padding-left: 22px; }
+  li { margin: 0 0 8px; }
+  .why { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
+  .back { display: block; margin: 22px auto 0; width: fit-content; font-size: 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="top">
+    <img src="../hig-code/icon-180.png" alt="">
+    <h1>Hig Code</h1>
+    <p class="lede">A terminal for your Mac, with a button for Claude, pictures and the camera.</p>
+  </div>
+
+  <a class="get" id="get" href="Hig-Code-Terminal.zip" download="Hig-Code-Terminal.zip">Download code</a>
+  <p class="small">For Mac only, macOS 13 or newer. Less than 1 MB.</p>
+  <p class="started" id="started" role="status" hidden>Your download has started. Look in your Downloads folder.</p>
+
+  <h2>After it downloads</h2>
+  <ol>
+    <li>Open <b>Downloads</b>. If you see a zip file, double-click it.</li>
+    <li>Drag <b>Hig Code Terminal</b> into <b>Applications</b>.</li>
+    <li>Double-click it. The first time, your Mac says it can't check the app. Press <b>Done</b>.</li>
+    <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>. Scroll down and press <b>Open Anyway</b>.</li>
+  </ol>
+  <p class="why">Your Mac asks because this is a homemade app that Apple hasn't checked. Only do this if you know and trust the person who sent you here. You only do it once.</p>
+  <p class="why">The Claude button needs Claude Code on your Mac, with your own login.</p>
+
+  <a class="back" href="../">Go to Laptop Agent</a>
+</main>
+<script>
+  document.getElementById('get').addEventListener('click', function () {
+    document.getElementById('started').hidden = false;
+  });
+</script>
+</body>
+</html>

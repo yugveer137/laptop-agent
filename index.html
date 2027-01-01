@@ -163,6 +163,7 @@
     padding: 6px 10px;
   }
   .link:hover { color: var(--text); }
+  a.link { width: fit-content; text-decoration: none; }
   .move-note {
     margin: 6px 0 0;
     font-size: 14px;
@@ -603,6 +604,7 @@
     <p class="lede">Your own assistant, right on your laptop.</p>
     <button class="primary" id="go-login" type="button">Log in</button>
     <button class="link" id="bring-chats" type="button" hidden>Bring my login and chats from the web link</button>
+    <a class="link get-hig" href="download/">Download Hig Code</a>
   </section>
 
   <!-- 2. Gmail address -->
@@ -653,6 +655,7 @@
     <button class="link" id="use-laptop" type="button" hidden>Use the AI on this laptop</button>
     <button class="link" id="move-account" type="button" hidden>Copy my chats to the web link</button>
     <p class="move-note" id="move-note" role="status" hidden></p>
+    <a class="link get-hig" href="download/">Download Hig Code</a>
     <button class="link" id="logout" type="button">Log out</button>
   </section>
 
@@ -5507,6 +5510,11 @@
   var nativeBrain = false;
   try { nativeBrain = !!window.webkit.messageHandlers.laptopBrain; } catch (e) {}
   laptopButton.hidden = nativeBrain || !(onWeb || homeBridge);
+  // Hig Code's own window can't save a download, so there the download page
+  // opens in the normal browser instead.
+  if (nativeBrain) {
+    document.querySelectorAll('.get-hig').forEach(function (link) { link.target = '_blank'; });
+  }
   if (homeBridge) laptopButton.textContent = 'Go back to the web link';
   laptopButton.addEventListener('click', function () {
     if (homeBridge) { location.href = WEB_HOME + '#weblink'; return; }
