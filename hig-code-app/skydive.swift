@@ -765,6 +765,41 @@ final class Skydive {
         return found
     }
 
+    // What to press in System Settings. From macOS 27.3 on, Hig Code has to be
+    // added and then given each app in a second window. If no app is picked
+    // there, the Mac takes Hig Code off the list again without a word.
+    static func steps(_ real: String, listed: Bool) -> String {
+        guard #available(macOS 27.3, *) else {
+            return "Your Mac has to let Hig Code work in other apps first.\n\n1. Press Open Settings.\n2. Turn on Hig Code Terminal in the list.\n\nThen I go on by myself."
+        }
+        let first = listed
+            ? "2. Press the ⓘ beside Hig Code Terminal.\n3. Press +, pick \(real), then Always.\n4. Press Done."
+            : "2. Press +, and pick Hig Code Terminal.\n3. Press Choose Apps.\n4. In the next window press + again, pick \(real), then Always.\n5. Press Done.\n\nDon’t skip step 4. If no app is picked there, your Mac takes Hig Code off the list again."
+        return "Your Mac has to let Hig Code use \(real) first. If it asks you, press Allow Until Tomorrow. If it does not ask:\n\n1. Press Open Settings.\n" + first + "\n\nThen I go on by myself."
+    }
+    // Shows the steps and keeps looking, so nobody has to say when it is done.
+    private func getAllowed(_ mine: Int, _ hands: SkyHands, _ real: String) throws {
+        try onMain(mine) { answer = nil }
+        hands.askMac()
+        var shown = ""
+        while !hands.open {
+            let text = Skydive.steps(real, listed: AXIsProcessTrusted())
+            let said: Bool? = try onMain(mine) {
+                let said = answer
+                answer = nil
+                if text != shown { ball.question(text, "Open Settings", "Ask me again") }
+                return said
+            }
+            shown = text
+            if said == true, let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                _ = try onMain(mine) { NSWorkspace.shared.open(page) }
+            }
+            if said == false { hands.askMac() }
+            try rest(mine, 0.7)
+        }
+        try onMain(mine) { ball.busy("Thank you. Going on…") }
+    }
+
     // Opens an app after a yes, and gets the Mac's own yes for it.
     private func open(_ mine: Int, _ name: String, _ apps: [String: URL], _ agreed: inout Set<String>) throws -> (SkyHands?, String) {
         guard let (real, url) = apps.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame }), let bundle = Bundle(url: url)?.bundleIdentifier,
@@ -784,15 +819,12 @@ final class Skydive {
         let hands = SkyHands(running)
         try rest(mine, 0.8)
         if !hands.open {
-            hands.askMac()
-            try rest(mine, 1)
-            while !hands.open {
-                let again = try ask(mine, "Your Mac has to let Hig Code use \(real). If it is asking, allow it there. If not, open System Settings, then Privacy & Security, add Hig Code Terminal and choose only \(real).", "I allowed it", "Open Settings")
-                if !again, let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    _ = try onMain(mine) { NSWorkspace.shared.open(page) }
-                }
-                try rest(mine, 0.5)
-            }
+            try getAllowed(mine, hands, real)
+            // Settings may be in front by now, so the app is brought back.
+            let back = DispatchSemaphore(value: 0)
+            NSWorkspace.shared.openApplication(at: url, configuration: rules) { _, _ in back.signal() }
+            _ = back.wait(timeout: .now() + 20)
+            try rest(mine, 0.8)
         }
         return (hands, "\(real) is open.")
     }
