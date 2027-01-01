@@ -164,6 +164,25 @@
   }
   .link:hover { color: var(--text); }
   a.link { width: fit-content; text-decoration: none; }
+
+  /* The token bar: how much is left today. */
+  .tokens { margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; text-align: left; }
+  .tokens-top { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tokens-track { height: 10px; margin: 8px 0 6px; border-radius: 5px; background: var(--line); overflow: hidden; }
+  .tokens-fill { height: 100%; width: 100%; border-radius: 5px; background: var(--accent); transition: width .4s; }
+  .tokens.low .tokens-fill { background: var(--error); }
+  .tokens-note { font-size: 13px; color: var(--muted); }
+
+  .plan, .creator-box {
+    display: block; width: 100%; margin: 0 0 10px; padding: 14px 16px; text-align: left;
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .plan:hover, .creator-box:hover { border-color: var(--muted); }
+  .plan[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .plan b, .creator-box b { display: block; font-size: 18px; }
+  .plan span, .creator-box span { font-size: 14px; color: var(--muted); }
+  .creator-box { margin-top: 14px; border-color: var(--accent); }
+  .creator-note { margin: 8px 0 0; font-size: 14px; color: var(--muted); text-align: left; overflow-wrap: anywhere; }
   .link[hidden] { display: none; }
   .link.ready { background: var(--accent); color: var(--accent-text); font-weight: 600; border-radius: 10px; padding: 8px 16px; }
   .link.ready:hover { background: var(--accent-hover); color: var(--accent-text); }
@@ -606,6 +625,8 @@
     <h1 tabindex="-1">Laptop Agent</h1>
     <p class="lede">Your own assistant, right on your laptop.</p>
     <button class="primary" id="go-login" type="button">Log in</button>
+    <button class="creator-box" type="button"><b>Creator</b><span>Touch ID. Unlimited tokens, and every chat is saved.</span></button>
+    <p class="creator-note" role="status" hidden></p>
     <button class="link" id="bring-chats" type="button" hidden>Bring my login and chats from the web link</button>
     <a class="link get-hig" href="download/">Download Hig Code</a>
   </section>
@@ -650,9 +671,17 @@
   <section class="screen" id="screen-chats" hidden>
     <h1 tabindex="-1">Your chats</h1>
     <p class="lede">Signed in as <span class="who" id="done-email"></span></p>
+    <div class="tokens" hidden>
+      <div class="tokens-top"><span class="tokens-left"></span><span class="tokens-plan"></span></div>
+      <div class="tokens-track" role="progressbar" aria-label="Tokens left today" aria-valuemin="0" aria-valuemax="100"><div class="tokens-fill"></div></div>
+      <div class="tokens-note"></div>
+    </div>
     <button class="primary" id="make-chat" type="button">Make a chat</button>
     <p class="empty" id="chat-empty">No chats yet.</p>
     <ul class="chat-list" id="chat-list"></ul>
+    <button class="link" id="older-chats" type="button" hidden></button>
+    <button class="link" id="creator-key" type="button" hidden>Copy my Creator key</button>
+    <button class="link" id="open-plans" type="button">Change my account</button>
     <button class="link" id="open-teach" type="button">Teach Laptop Agent</button>
     <button class="link" id="open-brain" type="button">Add a free AI brain</button>
     <button class="link" id="pick-ai" type="button" hidden></button>
@@ -663,6 +692,17 @@
     <p class="move-note" id="update-note" role="status" hidden></p>
     <a class="link get-hig" href="download/">Download Hig Code</a>
     <button class="link" id="logout" type="button">Log out</button>
+  </section>
+
+  <!-- Accounts: how many tokens there are each day. No money is taken. -->
+  <section class="screen" id="screen-plans" hidden>
+    <h1 tabindex="-1">Pick your account</h1>
+    <p class="lede">A bigger account gets more tokens. Tokens are used up when you chat and make games, and fill up again every night.</p>
+    <div id="plan-list"></div>
+    <button class="creator-box" type="button"><b>Creator</b><span>Touch ID. Unlimited tokens, and every chat is saved.</span></button>
+    <p class="creator-note" role="status" hidden></p>
+    <p class="note" style="margin-top:14px">No money is taken. The prices are only names for now, so you can pick any account and change it any time.</p>
+    <button class="link" id="plans-back" type="button">Back</button>
   </section>
 
   <!-- Teach: lessons the person types, which it reads before every answer. -->
@@ -719,6 +759,11 @@
   <section class="screen" id="screen-chat" hidden>
     <button class="link back" type="button" data-back="chats">&larr; All chats</button>
     <h1 tabindex="-1" id="chat-title">Chat</h1>
+    <div class="tokens" hidden>
+      <div class="tokens-top"><span class="tokens-left"></span><span class="tokens-plan"></span></div>
+      <div class="tokens-track" role="progressbar" aria-label="Tokens left today" aria-valuemin="0" aria-valuemax="100"><div class="tokens-fill"></div></div>
+      <div class="tokens-note"></div>
+    </div>
     <p class="note">This chat can search the web, get today's news and the weather, search Amazon, Costco and Walmart, and build small games. Just ask, like "make a cat game". You can add a picture, and teach it by starting a message with "teach".</p>
     <div class="messages" id="messages" role="log" aria-live="polite"></div>
     <div class="attached" id="chat-attached" hidden>
@@ -785,6 +830,7 @@
     email: document.getElementById('screen-email'),
     code: document.getElementById('screen-code'),
     chats: document.getElementById('screen-chats'),
+    plans: document.getElementById('screen-plans'),
     chat: document.getElementById('screen-chat'),
     'import': document.getElementById('screen-import'),
     brain: document.getElementById('screen-brain'),
@@ -811,6 +857,7 @@
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
     if (name === 'chats') { showJobs(); lookAgain(); lookForUpdate(); }
+    if (name === 'chats' || name === 'chat') showTokens();
     var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
@@ -831,6 +878,242 @@
     try { return localStorage.getItem(STORAGE_KEY) || ''; } catch (e) { return ''; }
   }
 
+  // ---- Accounts and tokens ----
+  // Each account has a number of tokens a day. They are counted here in the
+  // browser, about four letters to a token, for what is asked and what comes
+  // back, a game's code included. Nothing is paid: the price is only the account's name.
+  var PLANS = [
+    { key: '200', name: '$200 account', day: 1000000, about: 'The most tokens: 1,000,000 a day' },
+    { key: '100', name: '$100 account', day: 500000, about: 'A bit less: 500,000 a day' },
+    { key: '15', name: '$15 account', day: 100000, about: 'A bit less again: 100,000 a day' }
+  ];
+  var CREATOR = 'creator';
+  function isCreator() { return currentEmail === CREATOR; }
+  function planOf(email) {
+    var key = '';
+    try { key = localStorage.getItem('laptopAgent.plan.' + email) || ''; } catch (e) {}
+    return PLANS.filter(function (plan) { return plan.key === key; })[0] || null;
+  }
+  function today() { return new Date().toDateString(); }
+  function usedToday(email) {
+    try {
+      var saved = JSON.parse(localStorage.getItem('laptopAgent.used.' + email) || 'null');
+      return saved && saved.day === today() && saved.used > 0 ? saved.used : 0;
+    } catch (e) { return 0; }
+  }
+  function tokensIn(text) { return Math.ceil(String(text || '').length / 4); }
+  function spend(email, count) {
+    if (!email || email === CREATOR || !(count > 0)) return;
+    try { localStorage.setItem('laptopAgent.used.' + email, JSON.stringify({ day: today(), used: usedToday(email) + count })); } catch (e) {}
+    showTokens();
+  }
+  function tokensLeft() {
+    if (isCreator()) return Infinity;
+    var plan = planOf(currentEmail);
+    return plan ? Math.max(0, plan.day - usedToday(currentEmail)) : 0;
+  }
+  function showTokens() {
+    var plan = planOf(currentEmail), left = tokensLeft();
+    var share = isCreator() ? 1 : plan ? left / plan.day : 0;
+    document.querySelectorAll('.tokens').forEach(function (bar) {
+      bar.hidden = !isCreator() && !plan;
+      bar.classList.toggle('low', share < 0.1);
+      bar.querySelector('.tokens-left').textContent = isCreator() ? 'Unlimited tokens' : left.toLocaleString('en-US') + ' tokens left';
+      bar.querySelector('.tokens-plan').textContent = isCreator() ? 'Creator' : plan ? plan.name : '';
+      bar.querySelector('.tokens-fill').style.width = share * 100 + '%';
+      bar.querySelector('.tokens-track').setAttribute('aria-valuenow', Math.round(share * 100));
+      bar.querySelector('.tokens-note').textContent = isCreator() ? 'It never runs out.'
+        : plan ? 'of ' + plan.day.toLocaleString('en-US') + ' today. Full again at midnight.' : '';
+    });
+  }
+  function showPlans() {
+    var list = document.getElementById('plan-list'), now = planOf(currentEmail);
+    list.textContent = '';
+    PLANS.forEach(function (plan) {
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'plan';
+      card.setAttribute('aria-pressed', String(now === plan));
+      var name = document.createElement('b'), about = document.createElement('span');
+      name.textContent = plan.name + (now === plan ? ' (yours now)' : '');
+      about.textContent = plan.about;
+      card.appendChild(name);
+      card.appendChild(about);
+      card.addEventListener('click', function () {
+        try { localStorage.setItem('laptopAgent.plan.' + currentEmail, plan.key); } catch (e) {}
+        showTokens();
+        show('chats');
+      });
+      list.appendChild(card);
+    });
+    document.getElementById('plans-back').hidden = !now;
+    creatorNote('');
+    show('plans');
+  }
+  document.getElementById('open-plans').addEventListener('click', showPlans);
+  document.getElementById('plans-back').addEventListener('click', function () { show('chats'); });
+
+  // ---- The Creator account ----
+  // Opened with Touch ID. The Mac keeps the secret half of a key pair and
+  // signs a fresh random number with it after a good fingerprint; this page
+  // only needs the public half to check that, so the list below holds nothing
+  // secret. With a key in the list, only its owner's Touch ID opens the
+  // account. To make the key, the owner opens the page with "#creator".
+  var CREATOR_KEYS = [];
+  var CREATOR_KEY = 'laptopAgent.creatorKey', CREATOR_OPEN = 'laptopAgent.creatorOpen';
+  function toText(buffer) {
+    return btoa(String.fromCharCode.apply(null, new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function toBytes(text) {
+    return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); });
+  }
+  function creatorKeys() {
+    if (CREATOR_KEYS.length && location.origin === 'https://yugveer137.github.io') return CREATOR_KEYS;
+    try {
+      var mine = JSON.parse(localStorage.getItem(CREATOR_KEY) || 'null');
+      return mine && typeof mine.id === 'string' && typeof mine.key === 'string' ? [mine] : [];
+    } catch (e) { return []; }
+  }
+  function makeCreatorKey() {
+    return navigator.credentials.create({ publicKey: {
+      rp: { name: 'Laptop Agent', id: location.hostname },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Creator', displayName: 'Laptop Agent Creator' },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      attestation: 'none'
+    } }).then(function (made) {
+      var key = { id: toText(made.rawId), key: toText(made.response.getPublicKey()) };
+      localStorage.setItem(CREATOR_KEY, JSON.stringify(key));
+      return key;
+    });
+  }
+  // A signature from the Mac comes as two numbers in a wrapper; the browser's
+  // checker wants them bare, 32 bytes each.
+  function bareSignature(wrapped) {
+    var out = new Uint8Array(64), at = 2;
+    for (var half = 0; half < 2; half++) {
+      var size = wrapped[at + 1], number = wrapped.subarray(at + 2, at + 2 + size);
+      while (number.length > 32) number = number.subarray(1);
+      out.set(number, half * 32 + 32 - number.length);
+      at += 2 + size;
+    }
+    return out;
+  }
+  // Settles with true only after a good Touch ID from a key in the list.
+  function checkCreator() {
+    var keys = creatorKeys(), asked = crypto.getRandomValues(new Uint8Array(32));
+    return navigator.credentials.get({ publicKey: {
+      challenge: asked, rpId: location.hostname, userVerification: 'required',
+      allowCredentials: keys.map(function (key) { return { type: 'public-key', id: toBytes(key.id) }; })
+    } }).then(function (got) {
+      var key = keys.filter(function (one) { return one.id === toText(got.rawId); })[0];
+      var told = JSON.parse(new TextDecoder().decode(got.response.clientDataJSON));
+      var proof = new Uint8Array(got.response.authenticatorData);
+      // Bits 1 and 4: someone was there, and the fingerprint was right.
+      if (!key || told.type !== 'webauthn.get' || told.challenge !== toText(asked) || told.origin !== location.origin || (proof[32] & 5) !== 5) return false;
+      return Promise.all([
+        crypto.subtle.digest('SHA-256', got.response.clientDataJSON),
+        crypto.subtle.digest('SHA-256', new TextEncoder().encode(location.hostname)),
+        crypto.subtle.importKey('spki', toBytes(key.key), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+      ]).then(function (ready) {
+        if (toText(proof.subarray(0, 32)) !== toText(ready[1])) return false;
+        var signed = new Uint8Array(proof.length + 32);
+        signed.set(proof);
+        signed.set(new Uint8Array(ready[0]), proof.length);
+        return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, ready[2], bareSignature(new Uint8Array(got.response.signature)), signed);
+      });
+    });
+  }
+  function creatorNote(text) {
+    document.querySelectorAll('.creator-note').forEach(function (note) { note.textContent = text; note.hidden = !text; });
+  }
+  function openCreator() {
+    var first = !creatorKeys().length;
+    if (nativeBrain || !window.PublicKeyCredential || !navigator.credentials) {
+      creatorNote('Touch ID does not work in this window. Open Laptop Agent in Safari or Chrome.');
+      return;
+    }
+    if (first && location.hash !== '#creator') {
+      creatorNote('This is only for the person who made Laptop Agent.');
+      return;
+    }
+    creatorNote('Waiting for Touch ID…');
+    (first ? makeCreatorKey().then(function () { return true; }) : checkCreator()).then(function (good) {
+      if (!good) { creatorNote('That was not the Creator. Nothing was opened.'); return; }
+      creatorNote('');
+      try { sessionStorage.setItem(CREATOR_OPEN, '1'); } catch (e) {}
+      currentEmail = CREATOR;
+      finishLogin(CREATOR);
+    }, function () {
+      creatorNote('Touch ID did not finish. Press Creator to try again.');
+    });
+  }
+  document.querySelectorAll('.creator-box').forEach(function (box) { box.addEventListener('click', openCreator); });
+
+  // The public half, to be put in CREATOR_KEYS so that nobody else can be the
+  // Creator on the website.
+  document.getElementById('creator-key').addEventListener('click', function () {
+    var button = this, text = JSON.stringify(creatorKeys()[0]);
+    navigator.clipboard.writeText(text).then(function () { button.textContent = 'Copied. Now paste it to Claude'; },
+      function () { window.prompt('Copy this and paste it to Claude:', text); });
+  });
+
+  // The Creator's chats go in the browser's big storage, whole: no chat is
+  // cut short and no game is dropped to make room.
+  function vault(mode, work) {
+    return new Promise(function (done, fail) {
+      var open = indexedDB.open('laptopAgent', 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore('chats'); };
+      open.onerror = function () { fail(open.error); };
+      open.onsuccess = function () {
+        var deal = open.result.transaction('chats', mode), asked = work(deal.objectStore('chats'));
+        deal.oncomplete = function () { open.result.close(); done(asked.result); };
+        deal.onerror = deal.onabort = function () { open.result.close(); fail(deal.error); };
+      };
+    });
+  }
+  function loadCreatorChats() {
+    return vault('readonly', function (store) { return store.get(CREATOR); }).then(function (kept) { return Array.isArray(kept) ? kept : []; });
+  }
+  function saveCreatorChats(list) {
+    return vault('readwrite', function (store) { return store.put(JSON.parse(JSON.stringify(list)), CREATOR); }).catch(function () {
+      moveNote.hidden = false;
+      moveNote.textContent = "This browser couldn't save your newest chat.";
+    });
+  }
+  // Chats made with an email in this browser can be added to the Creator's.
+  function olderChats() {
+    var found = [];
+    try {
+      Object.keys(localStorage).forEach(function (key) {
+        if (key.indexOf('laptopAgent.chats.') !== 0) return;
+        var email = key.slice('laptopAgent.chats.'.length);
+        (JSON.parse(localStorage.getItem(key)) || []).forEach(function (chat) {
+          if (chat && Array.isArray(chat.messages) && chat.messages.length) found.push({ from: email + '/' + chat.id, chat: chat });
+        });
+      });
+    } catch (e) {}
+    return found.filter(function (one) { return !chats.some(function (chat) { return chat.from === one.from; }); });
+  }
+  function showOlder() {
+    var button = document.getElementById('older-chats'), count = isCreator() ? olderChats().length : 0;
+    button.hidden = !count;
+    button.textContent = 'Add my ' + count + ' older ' + (count === 1 ? 'chat' : 'chats') + ' from this browser';
+  }
+  document.getElementById('older-chats').addEventListener('click', function () {
+    var next = chats.reduce(function (max, chat) { return Math.max(max, chat.id); }, 0) + 1;
+    olderChats().forEach(function (one) {
+      var copy = JSON.parse(JSON.stringify(one.chat));
+      copy.id = next++;
+      copy.from = one.from;
+      chats.push(copy);
+    });
+    saveChats();
+    renderChats();
+    showOlder();
+  });
+
   // Each address keeps its own list of chats. A chat is only a name for now:
   // the real chat isn't built yet.
   function chatsKey() {
@@ -843,6 +1126,7 @@
     } catch (e) { return []; }
   }
   function saveChats() {
+    if (isCreator()) { saveCreatorChats(chats); return; }
     // Games written by the AI brain are big. When storage is full, the
     // oldest ones are let go, one at a time, until the chats fit.
     for (var tries = 0; tries < 200; tries++) {
@@ -889,7 +1173,8 @@
     var bubble = renderMessage({ role: 'agent', text: text });
     bubble.classList.add('pending');
     bubble.appendChild(makeStar());
-    var job = { key: jobKey(chat), owner: currentEmail, id: chat.id, began: Date.now(), bubble: bubble };
+    var job = { key: jobKey(chat), owner: currentEmail, id: chat.id, began: Date.now(), bubble: bubble,
+                asked: ((chat.messages || []).slice(-1)[0] || {}).text };
     jobs[job.key] = job;
     chatSend.disabled = true;
     if (!starTimer) starTimer = setInterval(showJobs, 130);
@@ -899,6 +1184,7 @@
     // A chat that was deleted meanwhile has no use for its answer.
     if (jobs[job.key] !== job) return;
     delete jobs[job.key];
+    spend(job.owner, tokensIn([job.asked, reply.text, reply.detail, reply.code].join(' ')));
     if (job.bubble.parentNode) job.bubble.parentNode.removeChild(job.bubble);
     function same(chat) { return chat.id === job.id; }
     var chat = job.owner === currentEmail ? chats.filter(same)[0] : null;
@@ -911,6 +1197,14 @@
         renderMessage(reply, true);
         chatInput.focus();
       }
+    } else if (job.owner === CREATOR) {
+      loadCreatorChats().then(function (saved) {
+        var kept = saved.filter(same)[0];
+        if (!kept) return;
+        kept.messages = (kept.messages || []).concat(reply);
+        kept.unread = true;
+        return saveCreatorChats(saved);
+      }).catch(function () {});
     } else {
       // Logged out meanwhile: the answer waits in that account's saved chats.
       try {
@@ -5037,7 +5331,8 @@
   }
 
   function addMessage(chat, message) {
-    chat.messages = (chat.messages || []).concat(message).slice(-MAX_MESSAGES);
+    chat.messages = (chat.messages || []).concat(message);
+    if (!isCreator()) chat.messages = chat.messages.slice(-MAX_MESSAGES);
     saveChats();
   }
 
@@ -5048,6 +5343,14 @@
     var picture = pictures.chat;
     if ((!query && !picture) || !chat || jobOf(chat)) return;
     if (!query) query = 'What is in this picture?';
+    if (tokensLeft() <= 0) {
+      showTokens();
+      var told = document.querySelector('#messages .out-of-tokens');
+      if (told) told.parentNode.removeChild(told);
+      renderMessage({ role: 'agent', text: 'You have used all your tokens for today.',
+                      detail: 'They fill up again at midnight. For more each day, go to the chats page and press "Change my account".' }, true).classList.add('out-of-tokens');
+      return;
+    }
 
     var question = { role: 'user', text: query };
     if (picture) question.picture = picture.small;
@@ -5497,10 +5800,34 @@
   }
 
   function finishLogin(email) {
-    document.getElementById('done-email').textContent = email;
+    document.getElementById('done-email').textContent = email === CREATOR ? 'the Creator' : email;
+    document.getElementById('open-plans').hidden = email === CREATOR;
+    moveButton.hidden = onWeb || email === CREATOR;
+    if (email === CREATOR) laptopButton.hidden = true;
+    showTokens();
+    document.getElementById('creator-key').hidden = email !== CREATOR || !onWeb || CREATOR_KEYS.length > 0;
+    if (email === CREATOR) {
+      chats = [];
+      activeChat = null;
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+      loadCreatorChats().then(function (kept) {
+        if (!isCreator()) return;
+        chats = kept;
+        renderChats();
+        showOlder();
+        show('chats');
+      }, function () {
+        currentEmail = '';
+        show('home');
+        creatorNote("This browser wouldn't open your saved chats. Private windows can't keep them.");
+      });
+      return;
+    }
     chats = loadChats();
     renderChats();
-    show('chats');
+    showOlder();
+    // The first time, an account is picked before anything else.
+    if (planOf(email)) show('chats'); else showPlans();
   }
 
   document.getElementById('make-chat').addEventListener('click', function () {
@@ -5566,7 +5893,12 @@
   });
 
   function logOut() {
-    forget();
+    if (isCreator()) {
+      try { sessionStorage.removeItem(CREATOR_OPEN); } catch (e) {}
+      laptopButton.hidden = nativeBrain || !(onWeb || homeBridge);
+    } else {
+      forget();
+    }
     currentEmail = '';
     chats = [];
     activeChat = null;
@@ -5851,7 +6183,7 @@
   }
 
   function sendAccount() {
-    if (onWeb || !currentEmail) return;
+    if (onWeb || !currentEmail || isCreator()) return;
     moveNote.hidden = false;
     moveNote.textContent = 'Copying your chats to the web link…';
     packParcel({ email: currentEmail, chats: chats, place: savedPlace() }).then(function (packed) {
@@ -5983,8 +6315,14 @@
   window.addEventListener('hashchange', importIfAsked);
   importIfAsked();
 
+  // The Creator stays open while this tab is, and needs Touch ID after that.
+  var creatorHere = false;
+  try { creatorHere = sessionStorage.getItem(CREATOR_OPEN) === '1' && creatorKeys().length > 0; } catch (e) {}
   var saved = recall();
-  if (saved) {
+  if (creatorHere) {
+    currentEmail = CREATOR;
+    finishLogin(CREATOR);
+  } else if (saved && location.hash !== '#creator') {
     currentEmail = saved;
     finishLogin(saved);
   }
@@ -5994,7 +6332,7 @@
   // The laptop's copy asked the web link for the login and chats.
   if (onWeb && location.hash === '#bring') {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-    if (currentEmail) takeToLaptop();
+    if (currentEmail && !isCreator()) takeToLaptop();
   }
   if (location.hash === '#send') {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
