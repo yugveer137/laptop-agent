@@ -13,6 +13,7 @@ It does two jobs, and only for this laptop itself (127.0.0.1):
 """
 import json
 import os
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -20,6 +21,13 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8790
 HOME = 'http://localhost:%d' % PORT
+# The web link (an https page) may only talk to an https address, so the
+# helper also answers on a second door with a certificate that was made on
+# this laptop, for this laptop, and that the laptop was told to trust.
+SAFE_PORT = 8792
+WEB = 'https://yugveer137.github.io'
+KEPT = os.path.expanduser('~/Library/Application Support/LaptopAgent')
+CERT, KEY = os.path.join(KEPT, 'localhost-cert.pem'), os.path.join(KEPT, 'localhost-key.pem')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLAUDE = os.path.expanduser('~/.local/bin/claude')
 MOST = 400000          # the longest request it will pass on, in letters
@@ -55,7 +63,16 @@ EDIT = '\n'.join([
     '- Keep to one file with no images, sounds, libraries, network requests, localStorage, alert or prompt. Keep it family-friendly.',
     '- If the change is so large that edits would replace most of the file, reply instead with the complete changed HTML document and nothing else.',
 ])
-BRIEFS = {'make': MAKE, 'edit': EDIT}
+CHAT = '\n'.join([
+    'You are the helper in a chat app called Laptop Agent, on someone\'s laptop. In this chat your name is Laptop Agent.',
+    'You are given the recent chat and sometimes notes from a web search. Answer the last thing the user said.',
+    'Be warm, clear and honest, in plain words. Keep it short: a few sentences, or a short list, unless more is asked for.',
+    'Work out what the person means even when the message is short, misspelled or worded oddly, and answer that.',
+    'You cannot browse, open files or run anything here. If the notes do not cover something recent, say you are not sure.',
+    'The app can also build small browser games when asked, add to them and change them, check the weather and news, and search shops.',
+    'Keep it family-friendly. Use no Markdown headings or tables.',
+])
+BRIEFS = {'make': MAKE, 'edit': EDIT, 'chat': CHAT}
 
 
 def ask_claude(kind, text):
@@ -87,20 +104,38 @@ class Helper(SimpleHTTPRequestHandler):
         pass
 
     def from_here(self):
-        # Only this laptop's own copy of the page may ask. Another website
-        # open in the browser is turned away.
+        # Only Laptop Agent's own pages may ask: this laptop's copy, and the
+        # web link through the safe door. Any other website is turned away.
         origin = self.headers.get('Origin')
         host = (self.headers.get('Host') or '').lower()
+        if host in ('localhost:%d' % SAFE_PORT, '127.0.0.1:%d' % SAFE_PORT):
+            return origin == WEB
         return host in ('localhost:%d' % PORT, '127.0.0.1:%d' % PORT) and origin in (None, HOME, 'http://127.0.0.1:%d' % PORT)
 
     def send_json(self, code, body):
         data = json.dumps(body).encode('utf-8')
         self.send_response(code)
+        if self.headers.get('Origin') == WEB:
+            self.send_header('Access-Control-Allow-Origin', WEB)
+            self.send_header('Vary', 'Origin')
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(data)
+
+    def do_OPTIONS(self):
+        # The browser asks first whether the web link may send a request.
+        ok = self.path.split('?')[0] == '/claude' and self.from_here()
+        self.send_response(204 if ok else 403)
+        if ok:
+            self.send_header('Access-Control-Allow-Origin', WEB)
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+            self.send_header('Access-Control-Max-Age', '600')
+            self.send_header('Vary', 'Origin')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
 
     def do_GET(self):
         path = self.path.split('?')[0]
@@ -108,8 +143,9 @@ class Helper(SimpleHTTPRequestHandler):
             if not self.from_here():
                 return self.send_json(403, {'ready': False})
             return self.send_json(200, {'ready': os.path.exists(CLAUDE)})
-        # Hidden files and folders (like .git) are not handed out.
-        if '/.' in path:
+        # The safe door is only for /claude. Hidden files and folders (like
+        # .git) are not handed out by either door.
+        if '/.' in path or self.server.server_port == SAFE_PORT:
             return self.send_error(404)
         return super().do_GET()
 
@@ -133,5 +169,19 @@ class Helper(SimpleHTTPRequestHandler):
         self.send_json(200, {'text': said, 'fault': fault})
 
 
+def safe_door():
+    if not (os.path.exists(CERT) and os.path.exists(KEY)):
+        return
+    try:
+        door = ThreadingHTTPServer(('127.0.0.1', SAFE_PORT), Helper)
+        rules = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        rules.load_cert_chain(CERT, KEY)
+        door.socket = rules.wrap_socket(door.socket, server_side=True)
+        door.serve_forever()
+    except (OSError, ssl.SSLError):
+        pass
+
+
 if __name__ == '__main__':
+    threading.Thread(target=safe_door, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', PORT), Helper).serve_forever()

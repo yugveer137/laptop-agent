@@ -740,28 +740,20 @@
 
 <script>
 (function () {
-  // On a Mac that has the AI on it, the web link can hand over to the copy
-  // of this page kept on the laptop, which is the one that can reach that
-  // AI. It only does so after "Use the AI on this laptop" was pressed here
-  // and the laptop's copy answered, so another laptop never gets sent there.
-  var LAPTOP_HOME = 'http://localhost:8790/', LAPTOP_FLAG = 'laptopAgent.laptopChecked';
+  // The web link reaches the helper on this laptop by itself, through the
+  // helper's safe door, so it no longer sends the browser to the laptop's
+  // own copy. That copy is still there, and the button can still open it.
+  var LAPTOP_HOME = 'http://localhost:8790/';
   try {
     var inApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.laptopBrain);
     if (location.origin === 'https://yugveer137.github.io' && !inApp) {
-      // An older version remembered the button press itself, even on a
-      // laptop with no helper, and then sent that laptop to an address
-      // that never opens. That old note is thrown away and never trusted.
+      // Notes from older versions, which sent the browser away, are dropped.
       localStorage.removeItem('laptopAgent.useLaptop');
+      localStorage.removeItem('laptopAgent.laptopChecked');
       if (location.hash === '#weblink') {
-        localStorage.removeItem(LAPTOP_FLAG);
         history.replaceState(null, '', location.pathname);
       } else if (location.hash === '#laptop-ok') {
-        // The laptop's own copy sent the browser back here, which proves
-        // the helper is on this very laptop. Only then is it remembered.
-        localStorage.setItem(LAPTOP_FLAG, 'yes');
-        location.replace(LAPTOP_HOME);
-        return;
-      } else if (!location.hash && localStorage.getItem(LAPTOP_FLAG) === 'yes') {
+        // The laptop's own copy answered the button, so it is opened this once.
         location.replace(LAPTOP_HOME);
         return;
       }
@@ -3784,12 +3776,41 @@
   // passes it to the Claude program on this laptop (the one Hig Code
   // Terminal runs). Claude thinks it through and writes the game.
   var claudeOn = false;
-  if (homeBridge) {
-    fetch('/claude').then(function (response) { return response.json(); })
-      .then(function (state) { claudeOn = !!(state && state.ready); }, function () {});
+  // The laptop's own copy asks its helper directly. The web link asks
+  // through the helper's safe door, which only a laptop with the helper has.
+  var claudeBase = homeBridge ? '' : 'https://localhost:8792';
+  if (homeBridge || location.origin === 'https://yugveer137.github.io') {
+    fetch(claudeBase + '/claude').then(function (response) { return response.json(); }).then(function (state) {
+      claudeOn = !!(state && state.ready);
+      // The web link has its thinking helper, so the way to the laptop's copy is not needed.
+      if (claudeOn && !homeBridge) document.getElementById('use-laptop').hidden = true;
+    }, function () {});
+  }
+  // Anything that is not a game goes to the helper as a question, with a
+  // web search first when the message asks about the world.
+  function claudeChat(messages, query, pending) {
+    var began = Date.now();
+    function tick() {
+      if (pending.parentNode) pending.firstChild.textContent = 'Thinking… ' + Math.round((Date.now() - began) / 1000) + ' seconds so far.';
+    }
+    tick();
+    var timer = setInterval(tick, 1000);
+    var about = (searchAsked(query) && !justChatting(query)) ? (extractTopic(query) || query).replace(/[?!.]+$/, '').trim() : '';
+    return lookUp(about).then(function (looked) {
+      var talk = messages.slice(-8).map(function (message) {
+        return (message.role === 'user' ? 'User: ' : 'Laptop Agent: ') + String(message.text || '').slice(0, 1200) +
+               (message.code || message.game ? ' [a game was shown here]' : '');
+      }).join('\n');
+      return claudeAsk('chat', 'The chat so far:\n' + talk +
+        (looked ? '\n\nNotes from a web search for "' + about + '":\n' + looked.notes : ''));
+    }).then(function (said) {
+      clearInterval(timer);
+      if (!said.text) return null;
+      return { role: 'agent', text: said.text.slice(0, MAX_ANSWER), rich: true, by: 'claude' };
+    }, function () { clearInterval(timer); return null; });
   }
   function claudeAsk(kind, text) {
-    return fetch('/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    return fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ kind: kind, text: text }) })
       .then(function (response) { return response.json(); })
       .then(function (said) { return said && typeof said.text === 'string' ? said : { text: '', fault: 'failed' }; },
@@ -4919,6 +4940,11 @@
                      code: made.code, by: 'laptop' };
           });
         });
+      }
+      // With the thinking helper there, it answers what the built-in
+      // helpers can't: anything but hellos, games, weather, news and shopping.
+      if (claudeOn && !picture && !forced && !greeted && !chatReply && !taught && !shop && !news && !game && !weather) {
+        return claudeChat(chat.messages, query, pending).then(function (reply) { return reply || builtIn(); });
       }
       if (localBridge() && !forced && (picture || (!greeted && !shop && !news && !game && !weather))) {
         return localCheck().then(function (model) {
