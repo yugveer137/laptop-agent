@@ -41,6 +41,7 @@
   <button id="agent" type="button">Laptop Agent</button>
   <button id="code" type="button">Code</button>
   <button id="clear" type="button">Clear</button>
+  <button class="go" id="setup" type="button" hidden>Set up</button>
   <span id="note">Plain terminal</span>
 </div>
 <div id="pics"></div>
@@ -93,6 +94,8 @@
       claudeButton.className = on ? '' : 'go';
       note.textContent = on ? 'Claude is running. Press Stop Claude for the plain terminal.' : 'Plain terminal';
     },
+    // Shown while this Mac can't take games from Laptop Agent yet.
+    setUp: function (needed) { document.getElementById('setup').hidden = !needed; },
     // A picture that was added or taken: shown as a picture, with a button
     // that hands it to Claude and one that takes it off the strip.
     picture: function (id, packed) {
@@ -138,6 +141,7 @@
   document.getElementById('camera').addEventListener('click', function () { post({ type: 'camera' }); });
   document.getElementById('code').addEventListener('click', function () { post({ type: 'code' }); });
   document.getElementById('agent').addEventListener('click', function () { post({ type: 'agent' }); });
+  document.getElementById('setup').addEventListener('click', function () { post({ type: 'setUp' }); });
   document.getElementById('clear').addEventListener('click', function () {
     term.clear();
     term.focus();

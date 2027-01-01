@@ -21,7 +21,9 @@ import tempfile
 import threading
 import time
 
-CLAUDE = os.path.expanduser('~/.local/bin/claude')
+# Where the Claude program may be, depending on how it was installed.
+PLACES = [os.path.expanduser(place) for place in (
+    '~/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '~/.claude/local', '~/.npm-global/bin')]
 WAIT = 600             # the longest it waits for an answer, in seconds
 
 MAKE = '\n'.join([
@@ -70,20 +72,32 @@ def plain(text):
     return ''.join(c for c in text if c in '\n\t' or (c.isprintable()))
 
 
+def find_claude():
+    """Where the Claude program is on this Mac, or ''."""
+    for place in PLACES:
+        program = os.path.join(place, 'claude')
+        if os.access(program, os.X_OK):
+            return program
+    return ''
+
+
 def ask(kind, text, show=None):
     """Runs Claude once. show gets the words as they are written.
     Returns (text, fault)."""
-    if not os.path.exists(CLAUDE):
+    claude = find_claude()
+    if not claude:
         return '', 'missing'
+    # Some copies of Claude need other programs from the same places.
+    world = dict(os.environ, PATH=os.pathsep.join(PLACES + [os.environ.get('PATH') or '/usr/bin:/bin']))
     late = []
     with tempfile.TemporaryDirectory() as empty:
         try:
             run = subprocess.Popen(
-                [CLAUDE, '-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
+                [claude, '-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
                  '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
                  '--system-prompt', BRIEFS[kind]],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding='utf-8', errors='replace', cwd=empty)
+                text=True, encoding='utf-8', errors='replace', cwd=empty, env=world)
         except OSError:
             return '', 'missing'
 

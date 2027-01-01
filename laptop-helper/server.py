@@ -10,6 +10,10 @@ It does two jobs, and only for this laptop itself (127.0.0.1):
    made into a job for Hig Code Terminal, which opens a window and writes
    the code there (see job.py). Where that app is not installed, or does not
    take the job, the same work is done here without a window.
+
+On a Mac that was set up from the downloaded app there is no copy of the page
+here, so only the second job is done and the first address leads to the web
+link.
 """
 import json
 import os
@@ -22,7 +26,7 @@ import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import job
-from job import BRIEFS, CLAUDE
+from job import BRIEFS
 
 PORT = 8790
 HOME = 'http://localhost:%d' % PORT
@@ -34,6 +38,7 @@ WEB = 'https://yugveer137.github.io'
 KEPT = os.path.expanduser('~/Library/Application Support/LaptopAgent')
 CERT, KEY = os.path.join(KEPT, 'localhost-cert.pem'), os.path.join(KEPT, 'localhost-key.pem')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HAS_PAGE = os.path.isfile(os.path.join(ROOT, 'index.html'))
 JOBS = os.path.join(KEPT, 'jobs')
 MOST = 400000          # the longest request it will pass on, in letters
 PICK_UP = 20           # how long Hig Code has to take a job, in seconds
@@ -144,12 +149,24 @@ class Helper(SimpleHTTPRequestHandler):
         if path == '/claude':
             if not self.from_here():
                 return self.send_json(403, {'ready': False})
-            return self.send_json(200, {'ready': os.path.exists(CLAUDE), 'hig': bool(hig_code())})
+            return self.send_json(200, {'ready': bool(job.find_claude()), 'hig': bool(hig_code())})
         # The safe door is only for /claude. Hidden files and folders (like
         # .git) are not handed out by either door.
         if '/.' in path or self.server.server_port == SAFE_PORT:
             return self.send_error(404)
+        if not HAS_PAGE:
+            # No files are handed out at all without a page of its own.
+            self.send_response(302)
+            self.send_header('Location', WEB + '/laptop-agent/')
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
         return super().do_GET()
+
+    def do_HEAD(self):
+        path = self.path.split('?')[0]
+        if '/.' in path or self.server.server_port == SAFE_PORT or not HAS_PAGE:
+            return self.send_error(404)
+        return super().do_HEAD()
 
     def do_POST(self):
         if self.path.split('?')[0] != '/claude':

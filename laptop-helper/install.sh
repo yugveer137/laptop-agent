@@ -1,7 +1,9 @@
 #!/bin/bash
-# Sets up Laptop Agent's thinking helper on this Mac.
+# Sets up Laptop Agent's helper on this Mac, so Laptop Agent can send games to
+# Hig Code and have Claude write them.
 #
-# Run it once on each Mac that should build games with Claude:
+# Hig Code Terminal runs this when "Set up" is pressed. From a copy of the
+# project's folder it can also be run by hand:
 #
 #     bash laptop-helper/install.sh
 #
@@ -14,57 +16,113 @@
 #
 # To take it off again:  bash laptop-helper/install.sh remove
 
-set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEPT="$HOME/Library/Application Support/LaptopAgent"
 PLIST="$HOME/Library/LaunchAgents/com.laptopagent.page.plist"
 NAME="com.laptopagent.page"
-CLAUDE="$HOME/.local/bin/claude"
+CERT="$KEPT/localhost-cert.pem"
+KEY="$KEPT/localhost-key.pem"
+KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
+WEB="https://yugveer137.github.io"
+
+stop() { echo; echo "Not finished: $1"; [ -n "$2" ] && echo "$2"; echo; exit 1; }
+trusted() { security verify-cert -c "$CERT" -p ssl -n localhost -L -q >/dev/null 2>&1; }
+answers() { curl -s -m 5 -H "Origin: $WEB" https://localhost:8792/claude 2>/dev/null | grep -q '"ready": true'; }
 
 if [ "$1" = "remove" ]; then
-  launchctl bootout "gui/$(id -u)/$NAME" 2>/dev/null || true
+  launchctl bootout "gui/$(id -u)/$NAME" 2>/dev/null
   rm -f "$PLIST"
-  if [ -f "$KEPT/localhost-cert.pem" ]; then
-    security remove-trusted-cert "$KEPT/localhost-cert.pem" 2>/dev/null || true
-    security delete-certificate -c localhost -t "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null || true
+  if [ -f "$CERT" ]; then
+    # Only this one certificate, found by its fingerprint.
+    print=$(/usr/bin/openssl x509 -in "$CERT" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+    security remove-trusted-cert "$CERT" 2>/dev/null
+    [ -n "$print" ] && security delete-certificate -Z "$print" "$KEYCHAIN" >/dev/null 2>&1
   fi
-  rm -rf "$KEPT"
-  echo "Removed. The web link works as a plain page again."
+  rm -f "$CERT" "$KEY"
+  rm -rf "$KEPT/helper" "$KEPT/jobs"
+  rmdir "$KEPT" 2>/dev/null
+  echo "Removed. Laptop Agent works as a plain web page on this Mac again."
   exit 0
 fi
 
+echo "Setting up Laptop Agent on this Mac"
+echo
 echo "1. Looking for Claude..."
-if [ ! -x "$CLAUDE" ]; then
-  echo "   Claude is not on this Mac yet. Install Claude Code first, then run this again."
-  echo "   See https://claude.com/claude-code"
-  exit 1
+# The helper is a Python program. Macs get Python with Apple's own free tools.
+if ! xcode-select -p >/dev/null 2>&1; then
+  xcode-select --install >/dev/null 2>&1
+  stop "this Mac needs Apple's free Command Line Tools first." \
+       "Your Mac is asking about them in a box now. Press Install, wait until it is done, then press Set up again."
 fi
-if ! (cd /tmp && "$CLAUDE" -p --tools "" --no-session-persistence "Reply with the word READY." 2>/dev/null | grep -q READY); then
-  echo "   Claude is here but did not answer. Log in with:  claude auth login"
-  echo "   Then run this again."
-  exit 1
+CLAUDE="$(cd "$HERE" && /usr/bin/python3 -B -c 'import job; print(job.find_claude())')"
+if [ -z "$CLAUDE" ]; then
+  stop "Claude is not on this Mac yet." \
+       "Get Claude Code from https://claude.com/claude-code and log in. Then press Set up again."
+fi
+export PATH="$(dirname "$CLAUDE"):$PATH"
+if ! (cd /tmp && "$CLAUDE" -p --tools "" --strict-mcp-config --no-session-persistence "Reply with the word READY." </dev/null 2>/dev/null | grep -q READY); then
+  stop "Claude is here but did not answer." \
+       "Log in by typing  claude auth login  here. Then press Set up again."
 fi
 echo "   Claude answered."
 
-echo "2. The certificate for localhost..."
-mkdir -p "$KEPT"
-chmod 700 "$KEPT"
-if [ ! -f "$KEPT/localhost-key.pem" ]; then
-  openssl req -x509 -newkey rsa:2048 -nodes -days 800 \
-    -keyout "$KEPT/localhost-key.pem" -out "$KEPT/localhost-cert.pem" \
-    -subj "/CN=localhost/O=Laptop Agent helper on this Mac" \
-    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-    -addext "extendedKeyUsage=serverAuth" \
-    -addext "keyUsage=digitalSignature,keyEncipherment" 2>/dev/null
-  chmod 600 "$KEPT/localhost-key.pem"
-  echo "   Your Mac will now ask you to allow it."
-  security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" "$KEPT/localhost-cert.pem"
+echo "2. The certificate for this Mac..."
+mkdir -p "$KEPT" && chmod 700 "$KEPT" || stop "a folder could not be made."
+if [ ! -f "$KEY" ] || [ ! -f "$CERT" ]; then
+  rules="$(mktemp)"
+  cat > "$rules" <<'RULES'
+[req]
+distinguished_name = name
+x509_extensions = uses
+prompt = no
+[name]
+CN = localhost
+O = Laptop Agent helper on this Mac
+[uses]
+basicConstraints = critical,CA:TRUE
+subjectAltName = DNS:localhost,IP:127.0.0.1
+extendedKeyUsage = serverAuth
+keyUsage = digitalSignature,keyEncipherment
+RULES
+  (umask 077 && /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 800 \
+    -keyout "$KEY" -out "$CERT" -config "$rules" 2>/dev/null)
+  made=$?
+  rm -f "$rules"
+  [ "$made" = 0 ] || { rm -f "$KEY" "$CERT"; stop "the certificate could not be made."; }
+fi
+if ! trusted; then
+  echo "   Your Mac will now ask for your password or Touch ID. That is your Mac asking, not this app."
+  security add-trusted-cert -r trustRoot -p ssl -k "$KEYCHAIN" "$CERT" ||
+    stop "your Mac was not told to trust it." "Press Set up again if you want to."
 fi
 echo "   Ready."
 
 echo "3. Starting the helper..."
-mkdir -p "$HOME/Library/LaunchAgents"
-cat > "$PLIST" <<EOF
+RUN="$HERE/server.py"
+case "$HERE" in
+  *.app/Contents/Resources)
+    # From the app: the helper gets a place of its own, so it keeps working
+    # when the app is moved. A Mac that already runs it from the project's
+    # folder keeps that one.
+    old="$(plutil -extract ProgramArguments.1 raw "$PLIST" 2>/dev/null)"
+    if [ -f "$old" ] && [ "$old" != "$KEPT/helper/app/server.py" ]; then
+      RUN="$old"
+    else
+      # A newer helper than the one that is running has to be started again.
+      for file in server.py job.py; do
+        cmp -s "$HERE/$file" "$KEPT/helper/app/$file" || newer=yes
+      done
+      mkdir -p "$KEPT/helper/app" && cp "$HERE/server.py" "$HERE/job.py" "$KEPT/helper/app/" ||
+        stop "the helper could not be copied."
+      RUN="$KEPT/helper/app/server.py"
+    fi ;;
+esac
+if [ "$RUN" = "$old" ] && [ -z "$newer" ] && answers; then
+  echo "   It is already running."
+else
+  mkdir -p "$HOME/Library/LaunchAgents"
+  safe="$(printf '%s' "$RUN" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')"
+  cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -73,21 +131,26 @@ cat > "$PLIST" <<EOF
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/python3</string>
-    <string>$HERE/server.py</string>
+    <string>$safe</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
 </dict>
 </plist>
 EOF
-launchctl bootout "gui/$(id -u)/$NAME" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-sleep 2
-if curl -s -m 5 -H "Origin: https://yugveer137.github.io" https://localhost:8792/claude | grep -q '"ready": true'; then
-  echo "   The helper is running."
-  echo
-  echo "Done. Open https://yugveer137.github.io/laptop-agent/ and ask for any game."
-else
-  echo "   The helper did not answer. Run this again, or ask for help."
-  exit 1
+  launchctl bootout "gui/$(id -u)/$NAME" 2>/dev/null && sleep 1
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || { sleep 2; launchctl bootstrap "gui/$(id -u)" "$PLIST"; }
+  for try in 1 2 3 4 5 6 7 8 9 10; do answers && break; sleep 1; done
+  answers || stop "the helper did not answer." "Press Set up again."
+  echo "   It is running."
 fi
+
+echo
+echo "Done. Open $WEB/laptop-agent/ and ask for any game."
+echo "Hig Code will open a window and write the code."
+if [ ! -d "$HOME/Applications/Hig Code Terminal.app" ] && [ ! -d "/Applications/Hig Code Terminal.app" ]; then
+  echo
+  echo "One more thing: drag Hig Code Terminal into your Applications folder."
+  echo "Until then the games still get made, but you won't see the code being written."
+fi
+echo

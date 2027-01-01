@@ -216,6 +216,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     }
 }
 
+// Laptop Agent's helper: the small program that lets the Laptop Agent web page
+// send games here. install.sh, inside this app, puts it on a Mac.
+enum Helper {
+    static var isSetUp: Bool {
+        let home = NSHomeDirectory()
+        return ["/Library/LaunchAgents/com.laptopagent.page.plist", "/Library/Application Support/LaptopAgent/localhost-cert.pem"]
+            .allSatisfy { FileManager.default.fileExists(atPath: home + $0) }
+    }
+}
+
 final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     let window: NSWindow
     private let web: TermWebView
@@ -230,6 +240,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
     var onOpenCamera: ((TerminalWindow) -> Void)?
     private var watcher: Timer?
     private var claudeOn = false
+    private var offersSetUp = false
+    var onSetUp: (() -> Void)?
     // Pictures shown in the strip at the top of the window, by number.
     private var pictures: [Int: URL] = [:]
     private var nextPicture = 1
@@ -267,7 +279,19 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
         web.loadHTMLString(page, baseURL: nil)
         // Keeps the Claude button honest: it shows whether Claude is the
         // program running in this window right now.
-        watcher = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.checkClaude() }
+        watcher = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+            self?.checkClaude()
+            self?.checkSetUp()
+        }
+    }
+
+    // "Set up" is on the bar only while this Mac still needs it.
+    private func checkSetUp() {
+        let needed = !Helper.isSetUp
+        if needed == offersSetUp { return }
+        web.evaluateJavaScript("window.hig ? (hig.setUp(\(needed)), true) : false") { [weak self] done, _ in
+            if done as? Bool == true { self?.offersSetUp = needed }
+        }
     }
 
     private func checkClaude() {
@@ -328,6 +352,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, 
             if let id = body["id"] as? Int { pictures[id] = nil }
         case "agent":
             onOpenAgent?()
+        case "setUp":
+            onSetUp?()
         case "code":
             onOpenCode?()
         default:
@@ -791,9 +817,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if ready { startJobs() }
     }
+    private func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func startJobs() {
         guard let program = Bundle.main.url(forResource: "job", withExtension: "py")?.path else { return }
-        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         for folder in jobs {
             let command = "clear; /usr/bin/python3 \(quoted(program)) \(quoted(folder))\r"
             // The same window is used again when its last job is finished.
@@ -822,6 +848,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !jobs.isEmpty { startJobs(); return }
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // The first time on a new Mac it offers the set-up by itself. After a
+        // "Not now" it waits for the Set up button.
+        if !Helper.isSetUp && !UserDefaults.standard.bool(forKey: "setUpOffered") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setUp(nil) }
+        }
+    }
+
+    // Says what will happen first, and does nothing without a yes. The work
+    // itself is done by install.sh in a window, where it can be read.
+    @objc func setUp(_ sender: Any?) {
+        UserDefaults.standard.set(true, forKey: "setUpOffered")
+        let box = NSAlert()
+        box.messageText = "Let Laptop Agent make games on this Mac?"
+        box.informativeText = """
+        You ask Laptop Agent for a game, and Hig Code opens a window and writes the code. It uses your own Claude, so you need Claude Code on this Mac, logged in.
+
+        Setting up puts a small helper on this Mac that starts when you log in. Only this Mac can reach it, and it only answers Laptop Agent. Your Mac will ask for your password or Touch ID, to trust a certificate made here for it.
+
+        You can take it off again from the Shell menu.
+        """
+        box.addButton(withTitle: "Set up")
+        box.addButton(withTitle: "Not now")
+        if box.runModal() == .alertFirstButtonReturn { runSetUp("") }
+    }
+    @objc func removeSetUp(_ sender: Any?) {
+        let box = NSAlert()
+        box.messageText = "Take Laptop Agent's helper off this Mac?"
+        box.informativeText = "Laptop Agent won't be able to send games to Hig Code here any more. Your chats and games stay. You can set it up again later."
+        box.addButton(withTitle: "Cancel")
+        box.addButton(withTitle: "Take it off")
+        if box.runModal() == .alertSecondButtonReturn { runSetUp(" remove") }
+    }
+    private func runSetUp(_ extra: String) {
+        guard let program = Bundle.main.url(forResource: "install", withExtension: "sh")?.path else { return }
+        let command = "clear; /bin/bash \(quoted(program))\(extra)\r"
+        // An empty window already on the screen is used before a new one.
+        if let open = windows.first(where: { $0.window.isKeyWindow }) ?? windows.last, open.idle, open !== jobWindow {
+            open.typeIn(command)
+            open.window.makeKeyAndOrderFront(nil)
+        } else {
+            addWindow(command: command).window.makeKeyAndOrderFront(nil)
+        }
     }
 
     @objc func newWindow(_ sender: Any?) {
@@ -833,6 +901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         one.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         one.onOpenAgent = { [weak self] in self?.openAgent(nil) }
         one.onOpenCode = { [weak self] in self?.openCode(nil) }
+        one.onSetUp = { [weak self] in self?.setUp(nil) }
         one.onOpenCamera = { [weak self] term in self?.openCamera(for: term) }
         if let last = windows.last {
             let origin = last.window.frame.origin
@@ -924,6 +993,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Take Picture…", #selector(takePicture(_:)), "p", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             item("Open Laptop Agent Code", #selector(openCode(_:)), "e", target: self),
+            .separator(),
+            item("Set Up Laptop Agent on This Mac…", #selector(setUp(_:)), "", target: self),
+            item("Take Laptop Agent's Helper Off…", #selector(removeSetUp(_:)), "", target: self),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w")
         ])
