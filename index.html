@@ -697,7 +697,7 @@
   <!-- Accounts: how many tokens there are each day. No money is taken. -->
   <section class="screen" id="screen-plans" hidden>
     <h1 tabindex="-1">Pick your account</h1>
-    <p class="lede">A bigger account gets more tokens. Tokens are used up when you chat and make games, and fill up again every night.</p>
+    <p class="lede">A bigger account gets more tokens. Tokens are used up when you chat and make games, and fill up again every Monday at 12 o'clock.</p>
     <div id="plan-list"></div>
     <button class="creator-box" type="button"><b>Creator</b><span>Touch ID. Unlimited tokens, and every chat is saved.</span></button>
     <p class="creator-note" role="status" hidden></p>
@@ -879,14 +879,17 @@
   }
 
   // ---- Accounts and tokens ----
-  // Each account has a number of tokens a day. They are counted here in the
-  // browser, about four letters to a token, for what is asked and what comes
-  // back, a game's code included. Nothing is paid: the price is only the account's name.
+  // Each account has a number of tokens a week, and they fill up again on
+  // Monday at 12 o'clock. They are counted here in the browser, about four
+  // letters to a token: what is asked, what comes back, and what an AI has to
+  // read first. Nothing is paid: the price is only the account's name.
   var PLANS = [
-    { key: '200', name: '$200 account', day: 1000000, about: 'The most tokens: 1,000,000 a day' },
-    { key: '100', name: '$100 account', day: 500000, about: 'A bit less: 500,000 a day' },
-    { key: '15', name: '$15 account', day: 100000, about: 'A bit less again: 100,000 a day' }
+    { key: '200', name: '$200 account', week: 400000, about: 'The most tokens: 400,000 a week' },
+    { key: '100', name: '$100 account', week: 200000, about: 'A bit less: 200,000 a week' },
+    { key: '15', name: '$15 account', week: 50000, about: 'The least: 50,000 a week' }
   ];
+  // About what an AI is told before every answer, in tokens.
+  var BRIEFING = 1000;
   var CREATOR = 'creator';
   function isCreator() { return currentEmail === CREATOR; }
   function planOf(email) {
@@ -894,38 +897,53 @@
     try { key = localStorage.getItem('laptopAgent.plan.' + email) || ''; } catch (e) {}
     return PLANS.filter(function (plan) { return plan.key === key; })[0] || null;
   }
-  function today() { return new Date().toDateString(); }
-  function usedToday(email) {
+  // The Monday at 12 noon that this week's tokens began, or with 1 the next one.
+  function resetTime(weeks) {
+    var at = new Date();
+    at.setHours(12, 0, 0, 0);
+    at.setDate(at.getDate() - (at.getDay() + 6) % 7);
+    if (at > new Date()) at.setDate(at.getDate() - 7);
+    at.setDate(at.getDate() + 7 * weeks);
+    return at;
+  }
+  function resetText() {
+    return 'Monday, ' + resetTime(1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + " at 12 o'clock";
+  }
+  function usedUp(email) {
     try {
       var saved = JSON.parse(localStorage.getItem('laptopAgent.used.' + email) || 'null');
-      return saved && saved.day === today() && saved.used > 0 ? saved.used : 0;
+      return saved && saved.at >= resetTime(0).getTime() && saved.used > 0 ? saved.used : 0;
     } catch (e) { return 0; }
   }
   function tokensIn(text) { return Math.ceil(String(text || '').length / 4); }
   function spend(email, count) {
     if (!email || email === CREATOR || !(count > 0)) return;
-    try { localStorage.setItem('laptopAgent.used.' + email, JSON.stringify({ day: today(), used: usedToday(email) + count })); } catch (e) {}
+    try { localStorage.setItem('laptopAgent.used.' + email, JSON.stringify({ at: Date.now(), used: usedUp(email) + count })); } catch (e) {}
     showTokens();
   }
   function tokensLeft() {
     if (isCreator()) return Infinity;
     var plan = planOf(currentEmail);
-    return plan ? Math.max(0, plan.day - usedToday(currentEmail)) : 0;
+    return plan ? Math.max(0, plan.week - usedUp(currentEmail)) : 0;
   }
   function showTokens() {
     var plan = planOf(currentEmail), left = tokensLeft();
-    var share = isCreator() ? 1 : plan ? left / plan.day : 0;
+    var share = isCreator() ? 1 : plan ? left / plan.week : 0;
+    // Once they have run out, a bigger account can't be picked until Monday.
+    document.getElementById('open-plans').hidden = isCreator() || (!!plan && left <= 0);
     document.querySelectorAll('.tokens').forEach(function (bar) {
       bar.hidden = !isCreator() && !plan;
       bar.classList.toggle('low', share < 0.1);
-      bar.querySelector('.tokens-left').textContent = isCreator() ? 'Unlimited tokens' : left.toLocaleString('en-US') + ' tokens left';
+      bar.querySelector('.tokens-left').textContent = isCreator() ? 'Unlimited tokens' : left > 0 ? left.toLocaleString('en-US') + ' tokens left' : 'You ran out of tokens';
       bar.querySelector('.tokens-plan').textContent = isCreator() ? 'Creator' : plan ? plan.name : '';
       bar.querySelector('.tokens-fill').style.width = share * 100 + '%';
       bar.querySelector('.tokens-track').setAttribute('aria-valuenow', Math.round(share * 100));
       bar.querySelector('.tokens-note').textContent = isCreator() ? 'It never runs out.'
-        : plan ? 'of ' + plan.day.toLocaleString('en-US') + ' today. Full again at midnight.' : '';
+        : !plan ? '' : (left > 0 ? 'of ' + plan.week.toLocaleString('en-US') + ' this week. ' : '') + 'Resets ' + resetText() + '.';
     });
   }
+  // So a page that is left open fills up on time.
+  setInterval(showTokens, 30000);
   function showPlans() {
     var list = document.getElementById('plan-list'), now = planOf(currentEmail);
     list.textContent = '';
@@ -1174,7 +1192,11 @@
     bubble.classList.add('pending');
     bubble.appendChild(makeStar());
     var job = { key: jobKey(chat), owner: currentEmail, id: chat.id, began: Date.now(), bubble: bubble,
-                asked: ((chat.messages || []).slice(-1)[0] || {}).text };
+                asked: ((chat.messages || []).slice(-1)[0] || {}).text,
+                // What an AI would read first: the last of the chat, and the
+                // game when one is being changed.
+                before: (chat.messages || []).slice(-9, -1).map(function (one) { return String(one.text || '').slice(0, 1200); }).join(' '),
+                game: '', ai: false };
     jobs[job.key] = job;
     chatSend.disabled = true;
     if (!starTimer) starTimer = setInterval(showJobs, 130);
@@ -1184,7 +1206,8 @@
     // A chat that was deleted meanwhile has no use for its answer.
     if (jobs[job.key] !== job) return;
     delete jobs[job.key];
-    spend(job.owner, tokensIn([job.asked, reply.text, reply.detail, reply.code].join(' ')));
+    spend(job.owner, tokensIn([job.asked, reply.text, reply.detail, reply.code].join(' ')) +
+      (job.ai && (reply.by || reply.code) ? BRIEFING + tokensIn(reply.code ? job.game : job.before) : 0));
     if (job.bubble.parentNode) job.bubble.parentNode.removeChild(job.bubble);
     function same(chat) { return chat.id === job.id; }
     var chat = job.owner === currentEmail ? chats.filter(same)[0] : null;
@@ -5347,8 +5370,8 @@
       showTokens();
       var told = document.querySelector('#messages .out-of-tokens');
       if (told) told.parentNode.removeChild(told);
-      renderMessage({ role: 'agent', text: 'You have used all your tokens for today.',
-                      detail: 'They fill up again at midnight. For more each day, go to the chats page and press "Change my account".' }, true).classList.add('out-of-tokens');
+      renderMessage({ role: 'agent', text: 'You ran out of tokens for now.',
+                      detail: 'They reset on ' + resetText() + '. Your chats and games are still here.' }, true).classList.add('out-of-tokens');
       return;
     }
 
@@ -5434,6 +5457,8 @@
         pending.firstChild.textContent = 'Changing your game…';
         return wait(1200).then(function () { return tweak; });
       }
+      job.ai = true;
+      if (changing) job.game = lastGame(chat.messages.slice(-7)) || '';
       // What it cannot build by itself goes to Claude on this laptop: a
       // change to the game in this chat, or a game it has no ready-made kind for.
       var seen = changing ? lastGameMessage(chat.messages.slice(-7)) : null;
@@ -5801,7 +5826,6 @@
 
   function finishLogin(email) {
     document.getElementById('done-email').textContent = email === CREATOR ? 'the Creator' : email;
-    document.getElementById('open-plans').hidden = email === CREATOR;
     moveButton.hidden = onWeb || email === CREATOR;
     if (email === CREATOR) laptopButton.hidden = true;
     showTokens();
@@ -5959,6 +5983,8 @@
       teachText.focus();
     };
     if (!picture) { done(addLesson(teachText.value)); return; }
+    if (tokensLeft() <= 0) { done('You ran out of tokens for now. They reset on ' + resetText() + '.'); return; }
+    var who = currentEmail;
     // With a picture, an AI looks at it first and the lesson keeps what it saw.
     var save = document.getElementById('teach-save');
     save.disabled = true;
@@ -5966,6 +5992,7 @@
     pictureLesson(teachText.value, picture.big).then(function (made) {
       save.disabled = false;
       save.textContent = 'Teach it';
+      if (made.lesson) spend(who, BRIEFING + tokensIn(made.lesson));
       done(made.problem || addLesson(made.lesson));
     });
   });
