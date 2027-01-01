@@ -941,6 +941,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updating = false
     private var sky: Skydive?
     private var skyAsked = false
+    private var skyGrant: Skydive.Grant?
     private var making: Bool { jobWindow?.busy == true || Date().timeIntervalSince(jobGiven) < 3 }
 
     // Laptop Agent's helper hands over a job by opening its ticket file
@@ -953,14 +954,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard folder.deletingLastPathComponent().path == home,
                   folder.lastPathComponent.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { continue }
             if url.lastPathComponent == "build.higjob" { jobs.append(folder.path) }
-            // The Skydive button. This only opens the ball: nothing in the
-            // folder is read, and the job is typed to the ball itself.
+            // The Skydive button. This only opens the ball and says how many
+            // steps the token bar allows. The job is typed to the ball itself.
             if url.lastPathComponent == "skydive.higjob" {
+                skyGrant = nil
+                if let data = try? Data(contentsOf: folder.appendingPathComponent("request.json")),
+                   let said = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let share = said["share"] as? Double {
+                    if let steps = said["steps"] as? Int {
+                        skyGrant = Skydive.Grant(id: folder.lastPathComponent, steps: max(0, steps), share: share)
+                    } else if said["steps"] is NSNull {
+                        skyGrant = Skydive.Grant(id: folder.lastPathComponent, steps: nil, share: share)
+                    }
+                }
                 try? FileManager.default.createDirectory(at: folder.appendingPathComponent("taken"), withIntermediateDirectories: false)
                 skyAsked = true
             }
         }
-        if ready { startJobs(); if skyAsked { openSky(nil) } }
+        if ready { startJobs(); if skyAsked { openSky() } }
     }
     private func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func startJobs() {
@@ -997,7 +1007,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.updater.look { _ in } }
         refreshHelper()
         // Opened for a job: just the job's window, and the browser stays in use.
-        if skyAsked { openSky(nil); startJobs(); return }
+        if skyAsked { openSky(); startJobs(); return }
         if !jobs.isEmpty { startJobs(); return }
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -1120,7 +1130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // The Skydive ball (see skydive.swift).
-    @objc func openSky(_ sender: Any?) {
+    private func openSky() {
         skyAsked = false
         if sky == nil {
             let one = Skydive()
@@ -1132,6 +1142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             sky = one
         }
+        sky?.allow(skyGrant)
         sky?.show()
     }
     @objc func newWindow(_ sender: Any?) {
@@ -1238,7 +1249,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Take Picture…", #selector(takePicture(_:)), "p", target: self),
             item("Open Laptop Agent", #selector(openAgent(_:)), "l", target: self),
             item("Open Laptop Agent Code", #selector(openCode(_:)), "e", target: self),
-            item("Open Skydive", #selector(openSky(_:)), "", target: self),
             .separator(),
             item("Set Up Laptop Agent on This Mac…", #selector(setUp(_:)), "", target: self),
             item("Take Laptop Agent's Helper Off…", #selector(removeSetUp(_:)), "", target: self),

@@ -18,8 +18,8 @@ for pid in $pids; do wait "$pid"; done
 lipo -create build/HigCode-arm64 build/HigCode-x86_64 -output "$APP/Contents/MacOS/HigCode"
 rm -f build/HigCode-arm64 build/HigCode-x86_64
 cp term.html "$APP/Contents/Resources/term.html"
-# What Skydive tells Claude. The helper also looks for this file, to see if this
-# Hig Code is new enough to have Skydive.
+# What Skydive tells Claude. HigSkydive below is a number the helper looks at,
+# to see if this Hig Code has a Skydive that counts its tokens.
 cp skydive.txt "$APP/Contents/Resources/skydive.txt"
 # The program that does a job sent by Laptop Agent, and the helper that "Set
 # up" puts on a Mac so Laptop Agent can send those jobs.
@@ -60,6 +60,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSCameraUsageDescription</key><string>Hig Code Terminal uses the camera when you press Take picture.</string>
+  <key>HigSkydive</key><integer>2</integer>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

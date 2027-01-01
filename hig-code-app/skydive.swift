@@ -239,24 +239,35 @@ final class SkyHands {
     func type(_ thing: Thing, _ text: String, replace: Bool) -> String {
         guard same(thing) else { return "It changed before it could be written in. Look at the new list." }
         func now() -> String { read(thing.element)[4] as? String ?? "" }
-        let before = now()
+        // Apps take a moment to show what was written, so it is waited for.
+        func became(_ want: String) -> Bool {
+            for _ in 0..<12 {
+                if now() == want { return true }
+                usleep(50_000)
+            }
+            return false
+        }
+        let before = now(), want = replace ? text : before + text
         AXUIElementSetAttributeValue(thing.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        if replace {
-            AXUIElementSetAttributeValue(thing.element, kAXValueAttribute as CFString, text as CFString)
+        usleep(80_000)
+        // A small box, or one that is swapped whole, is set in one go. In a big
+        // one the words are put in at the end, so what was there keeps its looks.
+        if replace || thing.role != kAXTextAreaRole {
+            AXUIElementSetAttributeValue(thing.element, kAXValueAttribute as CFString, want as CFString)
         } else {
-            // Written in at the end, so what was there keeps its looks.
             var end = CFRange(location: (before as NSString).length, length: 0)
             if let spot = AXValueCreate(.cfRange, &end) {
                 AXUIElementSetAttributeValue(thing.element, kAXSelectedTextRangeAttribute as CFString, spot)
             }
             AXUIElementSetAttributeValue(thing.element, kAXSelectedTextAttribute as CFString, text as CFString)
-            if now() == before, before.isEmpty {
-                AXUIElementSetAttributeValue(thing.element, kAXValueAttribute as CFString, text as CFString)
-            }
         }
-        usleep(150_000)
+        if became(want) { return "Written." }
+        if before.isEmpty && now().isEmpty {
+            AXUIElementSetAttributeValue(thing.element, kAXValueAttribute as CFString, want as CFString)
+            if became(want) { return "Written." }
+        }
         let after = now()
-        return after != before || (replace && after == text) ? "Written." : "The writing did not go in."
+        return after == before ? "The writing did not go in." : "Written, but the box now says something a little different. Check it in the list."
     }
 }
 
@@ -584,6 +595,14 @@ final class Skydive {
     private static weak var live: Skydive?
     private static var listening = false
     private(set) var working = false
+    // What Laptop Agent's token bar allows. Each answer from Claude is a step,
+    // and each step takes a share of the week's tokens. The steps used are
+    // written to a file, which Laptop Agent reads to move its bar.
+    struct Grant { let id: String, steps: Int?, share: Double }
+    private var grant: Grant?
+    private var used = 0
+    private var count: URL?
+    private var jobSteps = 0
     var onClose: (() -> Void)?
     private struct Stopped: Error {}
 
@@ -595,6 +614,24 @@ final class Skydive {
         Skydive.live = self
     }
     func show() { ball.show() }
+    // steps is nil for the Creator, who never runs out.
+    func allow(_ new: Grant?) {
+        grant = new
+        used = 0
+        count = new.map { URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/LaptopAgent/sky/" + $0.id) }
+        if new == nil && !working { ball.rest("Open me with the Skydive button in Laptop Agent, so I know how many tokens you have. If you just did, press Update there first.") }
+    }
+    private static let ranOut = "You ran out of tokens for Skydive. When you have more, press Skydive in Laptop Agent again."
+    private var empty: Bool { grant == nil || (grant?.steps).map { used >= $0 } == true }
+    private func countStep(_ more: Int = 1) {
+        used += more
+        jobSteps += more
+        if let count = count { try? String(used).write(to: count, atomically: true, encoding: .utf8) }
+    }
+    private var cost: String {
+        guard let grant = grant, grant.steps != nil, jobSteps > 0 else { return "" }
+        return "\n\nThat used about \(Int((Double(jobSteps) * grant.share).rounded()))% of your week's tokens."
+    }
     func close() {
         stop("")
         ball.away()
@@ -607,7 +644,9 @@ final class Skydive {
             if wondering { tell { words = text } }
             return
         }
+        if empty { ball.rest(grant == nil ? "Press the Skydive button in Laptop Agent first." : Skydive.ranOut); return }
         working = true
+        jobSteps = 0
         tell { turn += 1; answer = nil; words = nil }
         let mine = turn
         holdEscape(true)
@@ -626,7 +665,7 @@ final class Skydive {
         brain = nil
         holdEscape(false)
         cursor.hide()
-        ball.rest(note)
+        ball.rest(note + (note.isEmpty ? "" : cost))
     }
 
     // Escape stops it from anywhere, but only while it is working. The rest of
@@ -743,7 +782,16 @@ final class Skydive {
             var news = "The job, from the person: " + job + "\n\nApps on this Mac: " + apps.keys.sorted().joined(separator: ", ") + "\n\nNo app is open for the job yet."
             for _ in 0..<SkyRules.mostSteps {
                 if SkyRules.locked { throw SkyBrain.Fault(words: "Your Mac was locked, so I stopped. Ask me again when you are back.") }
-                let step = try brain.next(news)
+                // The step is counted before it is asked for, so stopping in the
+                // middle of one does not make it free.
+                let more: Bool = try onMain(mine) { if empty { return false }; countStep(); return true }
+                if !more { throw SkyBrain.Fault(words: Skydive.ranOut) }
+                let step: [String: Any]
+                do { step = try brain.next(news) } catch {
+                    // No answer came, so that step costs nothing.
+                    try onMain(mine) { countStep(-1) }
+                    throw error
+                }
                 let say = String((step["say"] as? String ?? "").prefix(300)), act = step["do"] as? String ?? ""
                 if act == "done" {
                     try onMain(mine) { finish(say.isEmpty ? "Done. What next?" : say) }

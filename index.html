@@ -862,7 +862,7 @@
     });
     document.querySelector('.card').classList.toggle('wide', name === 'chat');
     if (name === 'chats') { showJobs(); lookAgain(); lookForUpdate(); }
-    if (name === 'chats' || name === 'chat') showTokens();
+    if (name === 'chats' || name === 'chat') { showTokens(); settleSky(); }
     var target = screens[name].querySelector('input:not([disabled]), textarea') || screens[name].querySelector('h1');
     if (target) target.focus();
   }
@@ -4360,21 +4360,65 @@
     skyNote.appendChild(document.createTextNode(' '));
     skyNote.appendChild(get);
   }
+  // Skydive uses the token bar too. Each step it takes is this share of the
+  // week's tokens, so filling out a form, about 12 steps, takes about 30%.
+  // Hig Code counts the steps, and they come off the bar of the account that
+  // opened the ball, also when this page was closed in between.
+  var SKY_OPEN = 'laptopAgent.sky', SKY_SHARE = 2.5;
+  function skyOpen() {
+    try { return JSON.parse(localStorage.getItem(SKY_OPEN) || 'null'); } catch (e) { return null; }
+  }
+  function keepSky(open) {
+    try { if (open) localStorage.setItem(SKY_OPEN, JSON.stringify(open)); else localStorage.removeItem(SKY_OPEN); } catch (e) {}
+  }
+  function settleSky() {
+    var open = skyOpen();
+    if (!open) return Promise.resolve();
+    return fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ kind: 'skyused', text: open.id }) })
+      .then(function (response) { return response.json(); }).then(function (said) {
+        var now = skyOpen(), used = Number(said.text), plan = planOf(open.owner);
+        if (!now || now.id !== open.id) return;
+        if (said.text === '') { keepSky(null); return; }
+        if (!(used > now.paid)) return;
+        var more = used - now.paid;
+        now.paid = used;
+        keepSky(now);
+        if (plan) spend(now.owner, Math.round(plan.week * SKY_SHARE / 100 * more));
+      }).catch(function () {});
+  }
+  setInterval(function () { if (!document.hidden && currentEmail) settleSky(); }, 4000);
   skyButton.addEventListener('click', function () {
     skyButton.disabled = true;
     saySky('Opening Skydive…');
+    settleSky().then(openSky);
+  });
+  function openSky() {
+    var who = currentEmail, plan = planOf(who);
+    var steps = isCreator() ? null : plan ? Math.floor(tokensLeft() / (plan.week * SKY_SHARE / 100) + 0.001) : 0;
+    if (steps === 0) {
+      skyButton.disabled = false;
+      saySky('You ran out of tokens for Skydive. They reset on ' + resetText() + '.');
+      return;
+    }
     fetch(claudeBase + '/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ kind: 'skydive', text: 'open' }) })
-      .then(function (response) { return response.json().then(function (said) { return response.ok ? said.fault : 'old'; }); })
+                                    body: JSON.stringify({ kind: 'skydive', text: 'open', steps: steps, share: SKY_SHARE }) })
+      .then(function (response) {
+        return response.json().then(function (said) {
+          if (!response.ok || (!said.fault && !said.text)) return 'old';
+          if (!said.fault) keepSky(who === CREATOR ? null : { id: said.text, owner: who, paid: 0 });
+          return said.fault;
+        });
+      })
       .catch(function () { return 'missing'; })
       .then(function (fault) {
         skyButton.disabled = false;
-        if (!fault) saySky('Look for the blue ball at the bottom right of your screen.');
+        if (!fault) saySky('Look for the blue ball at the bottom right of your screen.' + (who === CREATOR ? '' : ' Filling out a form uses about 30% of your week\'s tokens. Smaller jobs use less.'));
         else if (fault === 'missing') saySky('Skydive needs Hig Code on this Mac, with "Set up" pressed.', 'Get Hig Code');
         else if (fault === 'old') saySky('Your Hig Code is too old for Skydive. Open Hig Code and press Update.');
         else saySky("Hig Code didn't open. Open it yourself, then press Skydive again.");
       });
-  });
+  }
   // Anything that is not a game goes to the helper as a question, with a
   // web search first when the message asks about the world.
   function claudeChat(messages, query, pending) {

@@ -17,6 +17,8 @@ link.
 """
 import json
 import os
+import plistlib
+import re
 import ssl
 import subprocess
 import shutil
@@ -40,6 +42,7 @@ CERT, KEY = os.path.join(KEPT, 'localhost-cert.pem'), os.path.join(KEPT, 'localh
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HAS_PAGE = os.path.isfile(os.path.join(ROOT, 'index.html'))
 JOBS = os.path.join(KEPT, 'jobs')
+SKY = os.path.join(KEPT, 'sky')        # how many steps each opening of Skydive used
 MOST = 400000          # the longest request it will pass on, in letters
 PICK_UP = 20           # how long Hig Code has to take a job, in seconds
 # Chats can work side by side, up to this many at once. More wait their turn.
@@ -64,31 +67,60 @@ def sky_app():
     """Where a Hig Code that has Skydive is, or ''."""
     for place in ('~/Applications', '/Applications'):
         app = os.path.join(os.path.expanduser(place), 'Hig Code Terminal.app')
-        if os.path.isfile(os.path.join(app, 'Contents/Resources/skydive.txt')):
-            return app
+        try:
+            with open(os.path.join(app, 'Contents/Info.plist'), 'rb') as file:
+                if plistlib.load(file).get('HigSkydive', 0) >= 2:
+                    return app
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            pass
     return ''
 
 
-def open_sky():
-    """The Skydive button: has Hig Code show the ball. Nothing else is passed
-    on, so a web page can open the ball but never give it a job."""
+def open_sky(steps, share):
+    """The Skydive button: has Hig Code show the ball. All that is passed on is
+    how many steps the token bar allows (None: no limit) and how much of the
+    bar one step takes, so a web page can open the ball but never give it a
+    job. Returns (a name to ask sky_used about, fault)."""
     app = sky_app()
     if not app:
-        return 'old' if hig_code() else 'missing'
-    folder = os.path.join(JOBS, uuid.uuid4().hex)
+        return '', 'old' if hig_code() else 'missing'
+    name = uuid.uuid4().hex
+    folder = os.path.join(JOBS, name)
     os.makedirs(folder, mode=0o700)
+    os.makedirs(SKY, mode=0o700, exist_ok=True)
+    for old in os.listdir(SKY):
+        try:
+            if time.time() - os.path.getmtime(os.path.join(SKY, old)) > 30 * 86400:
+                os.remove(os.path.join(SKY, old))
+        except OSError:
+            pass
     try:
+        with open(os.path.join(SKY, name), 'w') as file:
+            file.write('0')
+        with open(os.path.join(folder, 'request.json'), 'w') as file:
+            json.dump({'steps': steps, 'share': share}, file)
         ticket = os.path.join(folder, 'skydive.higjob')
         open(ticket, 'w').close()
         if subprocess.run(['/usr/bin/open', '-g', '-a', app, ticket], capture_output=True).returncode != 0:
-            return 'failed'
+            return '', 'failed'
         for _ in range(60):
             if os.path.exists(os.path.join(folder, 'taken')):
-                return ''
+                return name, ''
             time.sleep(0.25)
-        return 'failed'
+        return '', 'failed'
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def sky_used(name):
+    """How many steps were used since the ball was opened, or '' if unknown."""
+    if not isinstance(name, str) or not re.fullmatch('[0-9a-f]{32}', name):
+        return ''
+    try:
+        with open(os.path.join(SKY, name)) as file:
+            return str(int(file.read(20)))
+    except (OSError, ValueError):
+        return ''
 
 
 def send_to_hig(kind, text, title, brain):
@@ -219,7 +251,14 @@ class Helper(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(size).decode('utf-8'))
             kind, text = body.get('kind'), body.get('text')
             if kind == 'skydive':
-                return self.send_json(200, {'text': '', 'fault': open_sky()})
+                steps, share = body.get('steps', 0), body.get('share')
+                if not (steps is None or type(steps) is int and 0 <= steps <= 100000) or \
+                        not (type(share) in (int, float) and 0 < share <= 100):
+                    raise ValueError
+                name, fault = open_sky(steps, float(share))
+                return self.send_json(200, {'text': name, 'fault': fault})
+            if kind == 'skyused':
+                return self.send_json(200, {'text': sky_used(text), 'fault': ''})
             if kind not in BRIEFS or not isinstance(text, str) or not text.strip() or len(text) > MOST:
                 raise ValueError
         except (ValueError, UnicodeDecodeError):

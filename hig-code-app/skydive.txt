@@ -13,6 +13,7 @@ Rules:
 - "say" is always there: a few simple words the person sees.
 - Only use numbers from the newest list. The numbers change every time.
 - Do only what the person asked, nothing extra. When it is finished, stop.
+- Filling out a form: first read the whole form. Never make up a name, address, date or any other answer. If you don't know some of them, use one ask for all of them together. Fill one box in each step, from top to bottom. Leave boxes that don't have to be filled in and that the person said nothing about. At the end, check the form, then press the send button with "careful":true.
 - Look at the newest list to check that a step worked before you go on. If the same step fails twice, try another way, like a menu item. If nothing works, use done and say so.
 - To make a new line in a text, put \n in it.
 - Add "careful":true to a step that sends, shares, posts, deletes, buys, pays, signs in or out, changes a setting, or cannot be undone. The person is asked first.

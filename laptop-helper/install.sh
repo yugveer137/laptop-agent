@@ -40,7 +40,7 @@ if [ "$1" = "remove" ]; then
     [ -n "$print" ] && security delete-certificate -Z "$print" "$KEYCHAIN" >/dev/null 2>&1
   fi
   rm -f "$CERT" "$KEY"
-  rm -rf "$KEPT/helper" "$KEPT/jobs"
+  rm -rf "$KEPT/helper" "$KEPT/jobs" "$KEPT/sky"
   rmdir "$KEPT" 2>/dev/null
   echo "Removed. Laptop Agent works as a plain web page on this Mac again."
   exit 0
